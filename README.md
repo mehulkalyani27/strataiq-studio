@@ -42,3 +42,7 @@ strataiq-studio ai-design --job-dir "$STRATAIQ_JOB_DIR" --brief "Warm modern 2BH
 ```
 
 Switch provider with `AGENT_PROVIDER` in `.env`: `GEMINI_CLI` (local, default in `.env.example`), `API_GEMINI` / `API_LITELLM` (cloud, 10s per-inference cap, stub), `LOCAL_VLLM` (needs `LOCAL_VLLM_BASE_URL`, 600s cold-start TTL, stub), or `DISABLED`. `mcp` is pinned `<2` because 2.x renamed `FastMCP`.
+
+## Worker
+
+`strataiq-studio worker` blocks on the Redis queue (`STRATAIQ_STUDIO_QUEUE`, default `strataiq:studio:jobs`; work files under `STRATAIQ_STUDIO_WORK_DIR`, default `.work`) and logs each job id it receives. Pipeline stages are still stubs, so jobs are skipped with a warning.
