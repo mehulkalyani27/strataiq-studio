@@ -30,7 +30,7 @@ GOOD_SCRIPTS: dict[str, list[str]] = {
 class ScriptedLlm:
     """Mocked LlmRuntimeProvider: returns scripted code per persona, no network or CLI."""
 
-    provider = AgentProvider.GEMINI_CLI
+    provider = AgentProvider.CLAUDE_CLI
 
     def __init__(self, scripts: dict[str, list[str]], model_id: str = "mock-model") -> None:
         self._scripts = {persona: list(items) for persona, items in scripts.items()}
@@ -46,10 +46,10 @@ class ScriptedLlm:
 
 
 class FailingLlm:
-    provider = AgentProvider.GEMINI_CLI
+    provider = AgentProvider.CLAUDE_CLI
 
     async def generate_code(self, system_prompt: str, user_prompt: str, context: dict[str, Any]) -> LlmCodeResponse:
-        raise PipelineExecutionError("gemini-cli", "provider down", exit_code=1, stderr="boom")
+        raise PipelineExecutionError("claude-cli", "provider down", exit_code=1, stderr="boom")
 
 
 DRAWING_SPATIAL = """

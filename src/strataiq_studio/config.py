@@ -18,8 +18,8 @@ class Settings(BaseSettings):
     sandbox_timeout_secs: int = Field(default=600, gt=0)
     source_retention_mode: RetentionMode = RetentionMode.EPHEMERAL_AUTO_PURGE
     agent_provider: AgentProvider = AgentProvider.DISABLED
-    gemini_cli_bin: str = "gemini"
-    gemini_api_key: SecretStr = SecretStr("")
+    claude_cli_bin: str = "claude"
+    claude_model: str | None = None
     local_vllm_base_url: str = ""
     ai_design_timeout_sec: int = Field(default=120, gt=0)
     ai_design_max_turns: int = Field(default=12, gt=0)

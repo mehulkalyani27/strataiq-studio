@@ -21,9 +21,7 @@ class RetentionMode(StrEnum):
 
 class AgentProvider(StrEnum):
     DISABLED = "DISABLED"
-    GEMINI_CLI = "GEMINI_CLI"
-    API_GEMINI = "API_GEMINI"
-    API_LITELLM = "API_LITELLM"
+    CLAUDE_CLI = "CLAUDE_CLI"
     LOCAL_VLLM = "LOCAL_VLLM"
 
 

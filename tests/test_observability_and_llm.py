@@ -1,4 +1,5 @@
 import asyncio
+import json
 import stat
 import sys
 import textwrap
@@ -10,8 +11,8 @@ from strataiq_studio.agents.orchestrator import DesignOrchestrator
 from strataiq_studio.config import Settings
 from strataiq_studio.errors import AiDesignError, PipelineExecutionError
 from strataiq_studio.llm.base import LlmCodeResponse, extract_python_block
+from strataiq_studio.llm.claude_cli_provider import ISOLATION_FLAGS, ClaudeCliProvider
 from strataiq_studio.llm.factory import get_llm_provider
-from strataiq_studio.llm.gemini_cli_provider import GeminiCliProvider
 from strataiq_studio.models import AgentProvider, HitlOverridePatch
 from strataiq_studio.observability.mlflow_tracker import MlflowRunTracker
 from support import GOOD_SCRIPTS, ScriptedLlm
@@ -33,7 +34,7 @@ def test_mlflow_parent_child_runs_metrics_and_artifacts(
     parent = client.get_run(result.mlflow_run_id)
     assert parent.data.tags["tenant_id"] == "tenant-a"
     assert parent.data.tags["project_id"] == "proj-1"
-    assert parent.data.tags["agent_provider"] == "GEMINI_CLI"
+    assert parent.data.tags["agent_provider"] == "CLAUDE_CLI"
     assert parent.data.tags["source_sha256"] == "a" * 64
     assert parent.data.metrics["critic_final_score"] == 1.0
     assert parent.data.metrics["guardrail_rejection_rate"] == 0.0
@@ -65,64 +66,90 @@ def test_unreachable_mlflow_fails_loudly_with_the_tracking_uri(job_dir: Path) ->
         run(DesignOrchestrator(ScriptedLlm(GOOD_SCRIPTS), tracker=tracker), make_ctx(job_dir))
 
 
-def _fake_gemini(directory: Path, body: str) -> str:
-    script = directory / "fake_gemini.py"
+def _fake_claude(directory: Path, body: str) -> str:
+    script = directory / "fake_claude.py"
     script.write_text(f"#!{sys.executable}\n" + textwrap.dedent(body))
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
     return str(script)
 
 
-def _generate(provider: GeminiCliProvider) -> LlmCodeResponse:
-    return asyncio.run(provider.generate_code("system", "user", {}))
+def _generate(provider: ClaudeCliProvider, system: str = "system", user: str = "user") -> LlmCodeResponse:
+    return asyncio.run(provider.generate_code(system, user, {}))
 
 
-def test_gemini_cli_provider_extracts_code_model_and_tokens(tmp_path: Path) -> None:
-    binary = _fake_gemini(
-        tmp_path,
-        """
-        import json
-        text = "Here you go:\\n```python\\nsdk.set_lighting('studio_soft', 45, 180, 3500, 1.0)\\n```\\ndone"
-        stats = {"models": {"gemini-2.5-pro": {"tokens": {"prompt": 120, "candidates": 30}}}}
-        print(json.dumps({"response": text, "stats": stats}))
-        """,
-    )
-    response = _generate(GeminiCliProvider(binary, 10))
+OK_BODY = """
+import json, sys
+text = "Here you go:\\n```python\\nsdk.set_lighting('studio_soft', 45, 180, 3500, 1.0)\\n```\\ndone"
+usage = {"input_tokens": 100, "cache_creation_input_tokens": 15, "cache_read_input_tokens": 5, "output_tokens": 30}
+print(json.dumps({"type": "result", "is_error": False, "result": text, "usage": usage,
+                  "modelUsage": {"claude-sonnet-5-5": {}}, "total_cost_usd": 0.01}))
+"""
+
+
+def test_claude_cli_provider_extracts_code_model_tokens_and_cost(tmp_path: Path) -> None:
+    response = _generate(ClaudeCliProvider(_fake_claude(tmp_path, OK_BODY), 10))
     assert response.code == "sdk.set_lighting('studio_soft', 45, 180, 3500, 1.0)"
-    assert response.model_id == "gemini-2.5-pro"
+    assert response.model_id == "claude-sonnet-5-5"
     assert (response.prompt_tokens, response.completion_tokens) == (120, 30)
+    assert response.metadata["total_cost_usd"] == 0.01
 
 
-def test_gemini_cli_provider_runs_in_an_empty_scratch_directory(tmp_path: Path) -> None:
-    binary = _fake_gemini(
+def test_claude_cli_is_isolated_and_the_context_travels_on_stdin(tmp_path: Path) -> None:
+    binary = _fake_claude(
         tmp_path,
         """
-        import json, os
-        print(json.dumps({"response": "```python\\nprint(%r)\\n```" % str(len(os.listdir(".")))}))
+        import json, os, sys
+        stdin = sys.stdin.read()
+        report = {"argv": sys.argv[1:], "stdin": stdin, "entries": len(os.listdir("."))}
+        print(json.dumps({"is_error": False, "result": "```python\\nprint(%r)\\n```" % json.dumps(report)}))
         """,
     )
-    assert _generate(GeminiCliProvider(binary, 10)).code == "print('0')"
+    code = _generate(
+        ClaudeCliProvider(binary, 10, model="claude-opus-5-5"), "PERSONA RULES", "SECRET DRAWING CONTEXT"
+    ).code
+    report = json.loads(eval(code.removeprefix("print(").removesuffix(")")))  # noqa: S307
+    assert report["stdin"] == "SECRET DRAWING CONTEXT" and "SECRET DRAWING CONTEXT" not in report["argv"]
+    assert report["argv"][report["argv"].index("--system-prompt") + 1] == "PERSONA RULES"
+    assert report["argv"][report["argv"].index("--model") + 1] == "claude-opus-5-5"
+    for flag in (
+        "--tools",
+        "--setting-sources",
+        "--no-session-persistence",
+        "--disable-slash-commands",
+        "--strict-mcp-config",
+    ):
+        assert flag in report["argv"] and flag in ISOLATION_FLAGS
+    assert "--bare" not in report["argv"]
+    assert report["entries"] == 0
 
 
-@pytest.mark.parametrize(("code", "message"), [(1, "general error"), (42, "input error"), (53, "turn limit")])
-def test_gemini_cli_provider_exit_codes_and_stderr_are_reported(tmp_path: Path, code: int, message: str) -> None:
-    binary = _fake_gemini(tmp_path, f"import sys\nsys.stderr.write('quota exhausted')\nsys.exit({code})\n")
-    with pytest.raises(PipelineExecutionError, match=message) as raised:
-        _generate(GeminiCliProvider(binary, 10))
-    assert raised.value.exit_code == code and "quota exhausted" in str(raised.value)
+def test_claude_cli_failures_report_the_reason_exit_code_and_stderr(tmp_path: Path) -> None:
+    failing = _fake_claude(
+        tmp_path,
+        """
+        import json, sys
+        print(json.dumps({"is_error": True, "result": "Not logged in · Please run /login"}))
+        sys.stderr.write("auth required")
+        sys.exit(1)
+        """,
+    )
+    with pytest.raises(PipelineExecutionError, match="Not logged in") as raised:
+        _generate(ClaudeCliProvider(failing, 10))
+    assert raised.value.exit_code == 1 and "auth required" in str(raised.value)
+    soft = _fake_claude(tmp_path, 'import json\nprint(json.dumps({"is_error": True, "result": "overloaded"}))\n')
+    with pytest.raises(PipelineExecutionError, match="overloaded"):
+        _generate(ClaudeCliProvider(soft, 10))
 
 
-def test_gemini_cli_provider_timeout_missing_binary_and_cli_error(tmp_path: Path) -> None:
-    slow = _fake_gemini(tmp_path, "import time\ntime.sleep(30)\n")
+def test_claude_cli_provider_timeout_missing_binary_and_bad_output(tmp_path: Path) -> None:
+    slow = _fake_claude(tmp_path, "import time\ntime.sleep(30)\n")
     with pytest.raises(PipelineExecutionError, match="timed out"):
-        _generate(GeminiCliProvider(slow, 1))
+        _generate(ClaudeCliProvider(slow, 1))
     with pytest.raises(PipelineExecutionError, match="could not be started"):
-        _generate(GeminiCliProvider("/nonexistent/gemini", 5))
-    erroring = _fake_gemini(tmp_path, 'import json\nprint(json.dumps({"error": {"message": "quota"}}))\n')
-    with pytest.raises(PipelineExecutionError, match="reported an error"):
-        _generate(GeminiCliProvider(erroring, 5))
-    plain = _fake_gemini(tmp_path, 'print("not json")\n')
-    with pytest.raises(PipelineExecutionError, match="not JSON"):
-        _generate(GeminiCliProvider(plain, 5))
+        _generate(ClaudeCliProvider("/nonexistent/claude", 5))
+    plain = _fake_claude(tmp_path, 'print("not json")\n')
+    with pytest.raises(PipelineExecutionError, match="not a JSON object"):
+        _generate(ClaudeCliProvider(plain, 5))
 
 
 def test_extract_python_block_rules() -> None:
@@ -134,8 +161,7 @@ def test_extract_python_block_rules() -> None:
 
 def test_provider_factory_selects_by_agent_provider(tmp_path: Path) -> None:
     assert get_llm_provider(Settings(agent_provider=AgentProvider.DISABLED)) is None
-    assert get_llm_provider(Settings(agent_provider=AgentProvider.GEMINI_CLI)).provider is AgentProvider.GEMINI_CLI  # type: ignore[union-attr]
-    assert get_llm_provider(Settings(agent_provider=AgentProvider.API_LITELLM)).provider is AgentProvider.API_LITELLM  # type: ignore[union-attr]
+    assert get_llm_provider(Settings(agent_provider=AgentProvider.CLAUDE_CLI)).provider is AgentProvider.CLAUDE_CLI  # type: ignore[union-attr]
     with pytest.raises(AiDesignError):
         get_llm_provider(Settings(agent_provider=AgentProvider.LOCAL_VLLM, local_vllm_base_url=""))
     vllm = get_llm_provider(Settings(agent_provider=AgentProvider.LOCAL_VLLM, local_vllm_base_url="http://vllm:8000"))

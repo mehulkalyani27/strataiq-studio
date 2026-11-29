@@ -45,7 +45,7 @@ def design(
     llm = ScriptedLlm(GOOD_SCRIPTS)
     ctx = DesignJobContext(
         job_id=job_dir.name, tenant_id=tenant, project_id="proj-1", job_dir=job_dir, brief="Warm modern",
-        source_drawing_sha256="a" * 64, policy_snapshot={"agent_provider": "GEMINI_CLI"},
+        source_drawing_sha256="a" * 64, policy_snapshot={"agent_provider": "CLAUDE_CLI"},
     )  # fmt: skip
     asyncio.run(DesignOrchestrator(llm, tracker=tracker, memory=engine).run(ctx))
     return llm, HitlOverridePatch.model_validate_json((job_dir / HITL_PATCH_FILENAME).read_text())
@@ -283,7 +283,7 @@ def test_snippet_validation_rejects_unsafe_or_guardrail_violating_code() -> None
 
 
 class RewritingLlm:
-    provider = AgentProvider.GEMINI_CLI
+    provider = AgentProvider.CLAUDE_CLI
 
     async def generate_code(self, system_prompt: str, user_prompt: str, context: dict[str, Any]) -> LlmCodeResponse:
         return LlmCodeResponse(
@@ -292,7 +292,7 @@ class RewritingLlm:
 
 
 class BrokenLlm:
-    provider = AgentProvider.GEMINI_CLI
+    provider = AgentProvider.CLAUDE_CLI
 
     async def generate_code(self, system_prompt: str, user_prompt: str, context: dict[str, Any]) -> LlmCodeResponse:
         raise RuntimeError("down")
@@ -361,11 +361,18 @@ def test_memory_counts_and_human_override_rate_reach_mlflow(tmp_path: Path, monk
         "operator_id": "op-9",
         "human_override_diff_sha256": outcome.feedback.diff_sha256,
     }
-    assert process_feedback(message, Settings(local_storage_root=tmp_path / "off", self_learning_enabled=False)) is None
+    assert (
+        process_feedback(
+            message, Settings(_env_file=None, local_storage_root=tmp_path / "off", self_learning_enabled=False)
+        )
+        is None
+    )
 
 
 def test_feedback_queue_payload_is_handled_and_bad_payloads_are_discarded(tmp_path: Path) -> None:
-    settings = Settings(local_storage_root=tmp_path / "storage", mlflow_tracking_uri=f"sqlite:///{tmp_path / 'm.db'}")
+    settings = Settings(
+        _env_file=None, local_storage_root=tmp_path / "storage", mlflow_tracking_uri=f"sqlite:///{tmp_path / 'm.db'}"
+    )
     engine = memory_engine_for(settings)
     _, ai_patch = design(engine, new_job(tmp_path, "job-1"))
     payload = HitlFeedbackMessage(

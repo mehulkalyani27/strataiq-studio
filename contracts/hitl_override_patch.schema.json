@@ -225,9 +225,7 @@
             "provider": {
               "enum": [
                 "DISABLED",
-                "GEMINI_CLI",
-                "API_GEMINI",
-                "API_LITELLM",
+                "CLAUDE_CLI",
                 "LOCAL_VLLM"
               ]
             },
