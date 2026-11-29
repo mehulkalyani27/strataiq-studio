@@ -1,0 +1,646 @@
+{
+  "$defs": {
+    "AlignmentMethod": {
+      "enum": [
+        "REFERENCE",
+        "CORE_CENTROID",
+        "WALL_GRID_VOTE",
+        "BBOX_CENTER",
+        "MANUAL"
+      ],
+      "title": "AlignmentMethod",
+      "type": "string"
+    },
+    "AlignmentResult": {
+      "properties": {
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "method": {
+          "$ref": "#/$defs/AlignmentMethod"
+        },
+        "offset_xy": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Offset Xy",
+          "type": "array"
+        }
+      },
+      "required": [
+        "offset_xy",
+        "method",
+        "confidence"
+      ],
+      "title": "AlignmentResult",
+      "type": "object"
+    },
+    "BakeState": {
+      "properties": {
+        "ceiling_height_m": {
+          "title": "Ceiling Height M",
+          "type": "number"
+        },
+        "input_sha256": {
+          "title": "Input Sha256",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "input_sha256",
+        "ceiling_height_m"
+      ],
+      "title": "BakeState",
+      "type": "object"
+    },
+    "Bounds": {
+      "properties": {
+        "max": {
+          "$ref": "#/$defs/Vec3"
+        },
+        "min": {
+          "$ref": "#/$defs/Vec3"
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "title": "Bounds",
+      "type": "object"
+    },
+    "Opening": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/OpeningKind"
+        },
+        "position": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Position",
+          "type": "array"
+        },
+        "width": {
+          "title": "Width",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "position",
+        "width"
+      ],
+      "title": "Opening",
+      "type": "object"
+    },
+    "OpeningKind": {
+      "enum": [
+        "DOOR",
+        "WINDOW"
+      ],
+      "title": "OpeningKind",
+      "type": "string"
+    },
+    "Room": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "polygon": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Polygon",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "polygon"
+      ],
+      "title": "Room",
+      "type": "object"
+    },
+    "ScaleInfo": {
+      "properties": {
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "factor_to_m": {
+          "exclusiveMinimum": 0,
+          "title": "Factor To M",
+          "type": "number"
+        },
+        "method": {
+          "$ref": "#/$defs/ScaleMethod"
+        },
+        "needs_confirmation": {
+          "title": "Needs Confirmation",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "factor_to_m",
+        "method",
+        "confidence",
+        "needs_confirmation"
+      ],
+      "title": "ScaleInfo",
+      "type": "object"
+    },
+    "ScaleMethod": {
+      "enum": [
+        "HEADER",
+        "INFERRED",
+        "USER_LENGTH",
+        "ASSUMED"
+      ],
+      "title": "ScaleMethod",
+      "type": "string"
+    },
+    "Spawn": {
+      "properties": {
+        "position": {
+          "$ref": "#/$defs/Vec3"
+        },
+        "yaw_degrees": {
+          "title": "Yaw Degrees",
+          "type": "number"
+        }
+      },
+      "required": [
+        "position",
+        "yaw_degrees"
+      ],
+      "title": "Spawn",
+      "type": "object"
+    },
+    "TourStop": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "look_at_xyz": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Look At Xyz",
+          "type": "array"
+        },
+        "position_xyz": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Position Xyz",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "position_xyz",
+        "look_at_xyz"
+      ],
+      "title": "TourStop",
+      "type": "object"
+    },
+    "UnitShell": {
+      "properties": {
+        "area_sqm": {
+          "minimum": 0,
+          "title": "Area Sqm",
+          "type": "number"
+        },
+        "centroid": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Centroid",
+          "type": "array"
+        },
+        "local_id": {
+          "title": "Local Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "polygon": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Polygon",
+          "type": "array"
+        },
+        "room_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Room Ids",
+          "type": "array"
+        },
+        "synthetic": {
+          "title": "Synthetic",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "local_id",
+        "name",
+        "polygon",
+        "centroid",
+        "area_sqm",
+        "synthetic"
+      ],
+      "title": "UnitShell",
+      "type": "object"
+    },
+    "Vec3": {
+      "properties": {
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        },
+        "z": {
+          "title": "Z",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
+      "title": "Vec3",
+      "type": "object"
+    },
+    "Wall": {
+      "properties": {
+        "end": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "End",
+          "type": "array"
+        },
+        "height": {
+          "title": "Height",
+          "type": "number"
+        },
+        "start": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Start",
+          "type": "array"
+        },
+        "thickness": {
+          "title": "Thickness",
+          "type": "number"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "thickness",
+        "height"
+      ],
+      "title": "Wall",
+      "type": "object"
+    },
+    "WallCollider": {
+      "properties": {
+        "end": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "End",
+          "type": "array"
+        },
+        "start": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Start",
+          "type": "array"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "title": "WallCollider",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Per-template runtime manifest in a datum-centred local frame (meters, x/z plane, y up, y=0 is the floor).",
+  "properties": {
+    "alignment": {
+      "$ref": "#/$defs/AlignmentResult"
+    },
+    "assets": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "title": "Assets",
+      "type": "object"
+    },
+    "bake": {
+      "$ref": "#/$defs/BakeState"
+    },
+    "bbox_center_xy": {
+      "maxItems": 2,
+      "minItems": 2,
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "title": "Bbox Center Xy",
+      "type": "array"
+    },
+    "bounds": {
+      "$ref": "#/$defs/Bounds"
+    },
+    "coordinate_system": {
+      "default": "Y_UP_METERS",
+      "title": "Coordinate System",
+      "type": "string"
+    },
+    "core_centroid_xy": {
+      "anyOf": [
+        {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Core Centroid Xy"
+    },
+    "datum_source": {
+      "title": "Datum Source",
+      "type": "string"
+    },
+    "design_vibe": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Design Vibe"
+    },
+    "openings": {
+      "items": {
+        "$ref": "#/$defs/Opening"
+      },
+      "title": "Openings",
+      "type": "array"
+    },
+    "playable_fallbacks": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Playable Fallbacks",
+      "type": "array"
+    },
+    "rooms": {
+      "items": {
+        "$ref": "#/$defs/Room"
+      },
+      "title": "Rooms",
+      "type": "array"
+    },
+    "scale": {
+      "$ref": "#/$defs/ScaleInfo"
+    },
+    "source_origin_xy": {
+      "maxItems": 2,
+      "minItems": 2,
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "title": "Source Origin Xy",
+      "type": "array"
+    },
+    "spawn": {
+      "$ref": "#/$defs/Spawn"
+    },
+    "template_id": {
+      "title": "Template Id",
+      "type": "string"
+    },
+    "tour": {
+      "items": {
+        "$ref": "#/$defs/TourStop"
+      },
+      "title": "Tour",
+      "type": "array"
+    },
+    "unit_shells": {
+      "items": {
+        "$ref": "#/$defs/UnitShell"
+      },
+      "title": "Unit Shells",
+      "type": "array"
+    },
+    "units": {
+      "default": "meters",
+      "title": "Units",
+      "type": "string"
+    },
+    "version": {
+      "default": "1",
+      "title": "Version",
+      "type": "string"
+    },
+    "wall_colliders": {
+      "items": {
+        "$ref": "#/$defs/WallCollider"
+      },
+      "title": "Wall Colliders",
+      "type": "array"
+    },
+    "walls": {
+      "items": {
+        "$ref": "#/$defs/Wall"
+      },
+      "title": "Walls",
+      "type": "array"
+    }
+  },
+  "required": [
+    "template_id",
+    "datum_source",
+    "source_origin_xy",
+    "bbox_center_xy",
+    "core_centroid_xy",
+    "spawn",
+    "bounds",
+    "rooms",
+    "walls",
+    "wall_colliders",
+    "openings",
+    "unit_shells",
+    "tour",
+    "scale",
+    "alignment",
+    "playable_fallbacks",
+    "design_vibe",
+    "bake",
+    "assets"
+  ],
+  "title": "TemplateManifest",
+  "type": "object"
+}

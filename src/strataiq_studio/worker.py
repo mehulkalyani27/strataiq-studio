@@ -1,3 +1,4 @@
+import json
 import logging
 
 import redis.asyncio as redis
@@ -12,6 +13,9 @@ from strataiq_studio.memory.enrichment import enrich_active_rules
 from strataiq_studio.memory.feedback import HitlFeedbackMessage, memory_engine_for, process_feedback
 from strataiq_studio.models import PipelineStage
 from strataiq_studio.observability.mlflow_tracker import MlflowRunTracker
+from strataiq_studio.tower.callback import post_completion
+from strataiq_studio.tower.ingest import run_floor_ingest
+from strataiq_studio.tower.models import FloorIngestJob, TemplateCompletion
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +76,28 @@ async def handle_feedback_payload(payload: str, settings: Settings) -> None:
             await enrich_active_rules(memory_engine_for(settings).procedural, message.tenant_id, llm)
 
 
+async def handle_job_message(payload: str, settings: Settings) -> None:
+    try:
+        message = json.loads(payload)
+    except json.JSONDecodeError:
+        logger.warning("discarding a job message that is not JSON")
+        return
+    if message.get("job_type") != "FLOOR_TEMPLATE_INGEST":
+        logger.warning("unknown job type: %s", message.get("job_type"))
+        return
+    try:
+        job = FloorIngestJob.model_validate(message)
+    except ValueError as error:
+        logger.warning("discarding an invalid floor ingest job: %s", error)
+        return
+    try:
+        completion = await run_floor_ingest(job, settings)
+    except Exception as error:  # noqa: BLE001
+        logger.warning("floor ingest %s failed: %s", job.job_id, error)
+        completion = TemplateCompletion(status="FAILED", error=str(error)[:500])
+    await post_completion(settings, job, completion)
+
+
 async def consume_jobs(settings: Settings) -> None:
     client = redis.from_url(
         settings.redis_url,
@@ -88,6 +114,9 @@ async def consume_jobs(settings: Settings) -> None:
             queue, payload = item
             if str(queue) == FEEDBACK_QUEUE_NAME:
                 await handle_feedback_payload(str(payload), settings)
+                continue
+            if str(payload).lstrip().startswith("{"):
+                await handle_job_message(str(payload), settings)
                 continue
             try:
                 await process_job(str(payload), settings)

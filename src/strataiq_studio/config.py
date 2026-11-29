@@ -28,3 +28,5 @@ class Settings(BaseSettings):
     mlflow_experiment_name: str = "strataiq-studio-art-director"
     self_learning_enabled: bool = True
     memory_llm_enrichment: bool = False
+    backend_api_url: str = "http://localhost:8080"
+    internal_api_token: SecretStr = SecretStr("change-me")

@@ -4,7 +4,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from strataiq_studio.constants import EPISODE_TOP_K, HUMAN_SIGNOFF_BOOST, MIN_EPISODE_SIMILARITY
+from strataiq_studio.constants import EPISODE_TOP_K, HUMAN_SIGNOFF_BOOST, MIN_EPISODE_SIMILARITY, SAME_TOWER_BOOST
 from strataiq_studio.errors import StoragePathError
 from strataiq_studio.memory.locking import file_lock
 from strataiq_studio.memory.models import ArchitecturalSignature, EpisodeRecord, HumanFeedback
@@ -88,7 +88,7 @@ class EpisodicMemoryStore:
         return [episode for episode, _ in self.retrieve_similar_scored(tenant_id, signature, top_k)]
 
     def retrieve_similar_scored(
-        self, tenant_id: str, signature: ArchitecturalSignature, top_k: int = EPISODE_TOP_K
+        self, tenant_id: str, signature: ArchitecturalSignature, top_k: int = EPISODE_TOP_K, tower_id: str | None = None
     ) -> list[tuple[EpisodeRecord, float]]:
         scored: list[tuple[EpisodeRecord, float]] = []
         for episode in self.load(tenant_id):
@@ -97,6 +97,8 @@ class EpisodicMemoryStore:
                 continue
             if episode.human_feedback and episode.human_feedback.approved:
                 score = min(1.0, round(score * HUMAN_SIGNOFF_BOOST, 4))
+            if tower_id and episode.tower_id == tower_id:
+                score = min(1.0, round(score * SAME_TOWER_BOOST, 4))
             scored.append((episode, score))
         scored.sort(key=lambda item: (item[1], item[0].timestamp_utc), reverse=True)
         return scored[:top_k]

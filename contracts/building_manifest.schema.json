@@ -1,0 +1,245 @@
+{
+  "$defs": {
+    "ManifestSlot": {
+      "properties": {
+        "alignment_offset_xy": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Alignment Offset Xy",
+          "type": "array"
+        },
+        "alignment_source": {
+          "title": "Alignment Source",
+          "type": "string"
+        },
+        "ceiling_height_m": {
+          "title": "Ceiling Height M",
+          "type": "number"
+        },
+        "floor_height_m": {
+          "title": "Floor Height M",
+          "type": "number"
+        },
+        "floor_number": {
+          "minimum": 1,
+          "title": "Floor Number",
+          "type": "integer"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "template_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Template Id"
+        },
+        "unit_prefix": {
+          "title": "Unit Prefix",
+          "type": "string"
+        },
+        "units": {
+          "items": {
+            "$ref": "#/$defs/ManifestUnit"
+          },
+          "title": "Units",
+          "type": "array"
+        },
+        "z_elevation_m": {
+          "title": "Z Elevation M",
+          "type": "number"
+        }
+      },
+      "required": [
+        "floor_number",
+        "label",
+        "status",
+        "template_id",
+        "z_elevation_m",
+        "floor_height_m",
+        "ceiling_height_m",
+        "alignment_offset_xy",
+        "alignment_source",
+        "unit_prefix",
+        "units"
+      ],
+      "title": "ManifestSlot",
+      "type": "object"
+    },
+    "ManifestTemplate": {
+      "properties": {
+        "bake_status": {
+          "title": "Bake Status",
+          "type": "string"
+        },
+        "floors": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Floors",
+          "type": "array"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "manifest_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Manifest Path"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "label",
+        "status",
+        "bake_status",
+        "manifest_path",
+        "floors"
+      ],
+      "title": "ManifestTemplate",
+      "type": "object"
+    },
+    "ManifestTower": {
+      "properties": {
+        "default_floor_height_m": {
+          "title": "Default Floor Height M",
+          "type": "number"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "total_floors": {
+          "title": "Total Floors",
+          "type": "integer"
+        },
+        "unit_prefix": {
+          "title": "Unit Prefix",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "total_floors",
+        "default_floor_height_m",
+        "unit_prefix"
+      ],
+      "title": "ManifestTower",
+      "type": "object"
+    },
+    "ManifestUnit": {
+      "properties": {
+        "local_unit_id": {
+          "title": "Local Unit Id",
+          "type": "string"
+        },
+        "pick_shell_id": {
+          "title": "Pick Shell Id",
+          "type": "string"
+        },
+        "unit_code": {
+          "title": "Unit Code",
+          "type": "string"
+        }
+      },
+      "required": [
+        "unit_code",
+        "local_unit_id",
+        "pick_shell_id"
+      ],
+      "title": "ManifestUnit",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "What the web client loads: the whole tower as slots (stable elevations) instancing shared templates.",
+  "properties": {
+    "coordinate_system": {
+      "default": "Y_UP_METERS",
+      "title": "Coordinate System",
+      "type": "string"
+    },
+    "generated_at_utc": {
+      "title": "Generated At Utc",
+      "type": "string"
+    },
+    "slots": {
+      "items": {
+        "$ref": "#/$defs/ManifestSlot"
+      },
+      "title": "Slots",
+      "type": "array"
+    },
+    "templates": {
+      "items": {
+        "$ref": "#/$defs/ManifestTemplate"
+      },
+      "title": "Templates",
+      "type": "array"
+    },
+    "total_height_m": {
+      "title": "Total Height M",
+      "type": "number"
+    },
+    "tower": {
+      "$ref": "#/$defs/ManifestTower"
+    },
+    "version": {
+      "default": "1",
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "generated_at_utc",
+    "tower",
+    "total_height_m",
+    "templates",
+    "slots"
+  ],
+  "title": "BuildingManifest",
+  "type": "object"
+}

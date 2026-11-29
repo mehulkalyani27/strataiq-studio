@@ -60,3 +60,13 @@ Limits: the sandbox is in-process (AST whitelist, trace-based timeout and instru
 ## Worker
 
 `strataiq-studio worker` blocks on the Redis queue (`STRATAIQ_STUDIO_QUEUE`, default `strataiq:studio:jobs`; scratch files under `STRATAIQ_STUDIO_WORK_DIR`, default `.work`) and logs each job id it receives. Pipeline stages are still stubs, so jobs are skipped with a warning.
+
+## Floor templates (tower ingest)
+
+The worker also consumes `FLOOR_TEMPLATE_INGEST` JSON jobs from the backend: `tower/ingest.py` reads the upload from the store, parses it, places it in a datum-centred frame, aligns it to the tower's reference template, generates the playable fallbacks, runs the personas (or writes a default patch when `AGENT_PROVIDER=DISABLED`), and writes `bundles/tpl_<id>/{template_manifest.json,floorplan.json,hitl_override_patch.json,lineage.json}`. It then calls the backend (`BACKEND_API_URL`, `INTERNAL_API_TOKEN`); a failure is reported as `FAILED` with the reason.
+
+- **DXF conventions** (`ingestion/dxf_parser.py`): layers are recognised by name: `wall`, `room`/`space`/`area`, `unit`/`flat`/`apt`, `door`/`glaz`/`wind` (blocks named door/window also count). Without wall layers, unclassified lines are used. Room names come from text inside the polygon; core rooms (lift, stair, core, shaft) define the datum. Doorways are cut into the walls so floors are walkable.
+- **Scale**: `$INSUNITS`, else inferred from the drawing extents; an ambiguous result sets `needs_confirmation`, and `overall_length_m` fixes it.
+- **Sample drawings**: `python scripts/generate_sample_dxf.py out.dxf --variant typical|penthouse --units m|mm --origin X Y`.
+- **Limits**: `.dwg` must be exported to DXF; IFC/FBX and `FULL_BUILDING_3D` are not implemented; baking is not implemented (templates are playable from the manifest geometry, `bake.status` stays `PENDING`); only translation alignment is supported.
+- **Tower style**: `tower/style.py` keeps `style_profile.json` per tower (adopted from the first template, refreshed only from a human-approved patch of that same template) and forces the sun to match it.
