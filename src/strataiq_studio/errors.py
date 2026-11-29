@@ -40,3 +40,7 @@ class SandboxLimitError(BaseException):  # noqa: N818
 
 class StoragePathError(PipelineError):
     code = "STORAGE_PATH_REJECTED"
+
+
+class DrawingParseError(PipelineError):
+    code = "DRAWING_PARSE_FAILED"

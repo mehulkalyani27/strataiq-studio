@@ -41,6 +41,7 @@ from strataiq_studio.memory.models import ArchitecturalSignature, EpisodeRecord
 from strataiq_studio.memory.signature import extract_signature
 from strataiq_studio.models import AiDesignAudit, FloorPlan, HitlOverridePatch, PersonaAuditSummary
 from strataiq_studio.observability.mlflow_tracker import RunTracker
+from strataiq_studio.tower.style import enforce_tower_lighting, seed_tower_style
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +113,7 @@ def _build_context(
             for a in catalog.list_assets()
         ]
     context.update(MemoryEngine.persona_context(persona.persona_id, state.recall))
+    context["TOWER_STYLE_CANON"] = state.ctx.tower_style or {}
     if feedback:
         context["critic_feedback"] = feedback
     if previous_rejections or previous_error:
@@ -318,9 +320,10 @@ class DesignOrchestrator:
         validate_against_contract("floorplan", raw_floorplan)
         floorplan = FloorPlan.model_validate(raw_floorplan)
         sdk = StrataSceneSDK(floorplan)
+        seed_tower_style(sdk, ctx.tower_style, ctx.seed_camera)
         signature = extract_signature(floorplan)
         recall = (
-            self._memory.recall(ctx.tenant_id, signature)
+            self._memory.recall(ctx.tenant_id, signature, tower_id=ctx.tower_id)
             if self._memory and self._self_learning_enabled
             else MemoryRecall()
         )
@@ -346,7 +349,7 @@ class DesignOrchestrator:
         lineage.set_inputs(ctx.source_drawing_sha256, sha256_json(raw_floorplan), sha256_json(ctx.policy_snapshot))
         for step in state.steps:
             lineage.add_step(step)
-        design_patch = sdk.patch
+        design_patch = enforce_tower_lighting(sdk.patch, ctx.tower_style)
         if design_patch.lighting_rig is None:
             design_patch = design_patch.model_copy(update={"lighting_rig": DEFAULT_LIGHTING_RIG})
         document = lineage.build(patch_design_sha256(design_patch))
@@ -413,6 +416,7 @@ class DesignOrchestrator:
                 tenant_id=ctx.tenant_id,
                 project_id=ctx.project_id,
                 job_id=ctx.job_id,
+                tower_id=ctx.tower_id,
                 architectural_signature=signature,
                 ai_patch_snapshot=patch,
                 critic_score=critic.overall,

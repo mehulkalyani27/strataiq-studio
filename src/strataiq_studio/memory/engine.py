@@ -97,10 +97,12 @@ class MemoryEngine:
         self.episodic = EpisodicMemoryStore(memory_root)
         self.procedural = ProceduralMemoryStore(memory_root)
 
-    def recall(self, tenant_id: str, signature: ArchitecturalSignature, top_k: int = EPISODE_TOP_K) -> MemoryRecall:
-        tags = signature_tags(signature)
+    def recall(
+        self, tenant_id: str, signature: ArchitecturalSignature, top_k: int = EPISODE_TOP_K, tower_id: str | None = None
+    ) -> MemoryRecall:
+        tags = signature_tags(signature, tower_id)
         return MemoryRecall(
-            episodes=self.episodic.retrieve_similar_scored(tenant_id, signature, top_k),
+            episodes=self.episodic.retrieve_similar_scored(tenant_id, signature, top_k, tower_id),
             rules_by_persona={
                 spec.persona_id: self.procedural.get_active_procedures(tenant_id, spec.persona_id, tags)
                 for spec in PERSONAS

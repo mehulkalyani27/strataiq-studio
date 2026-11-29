@@ -54,6 +54,9 @@ class LocalArtifactStore:
             / _check(project_id, ID_PATTERN, "project id")
         )
 
+    def project_dir(self, tenant_id: str, project_id: str) -> Path:
+        return self._confined(self._project_dir(tenant_id, project_id))
+
     def upload_dir(self, tenant_id: str, project_id: str) -> Path:
         return self._confined(self._project_dir(tenant_id, project_id) / "uploads")
 

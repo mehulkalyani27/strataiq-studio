@@ -1,0 +1,99 @@
+{
+  "version": "1",
+  "coordinate_system": "Y_UP_METERS",
+  "generated_at_utc": "2026-11-29T12:00:00Z",
+  "tower": {
+    "id": "00000000-0000-0000-0000-000000000007",
+    "name": "Aurelia",
+    "total_floors": 3,
+    "default_floor_height_m": 3.0,
+    "unit_prefix": "A"
+  },
+  "total_height_m": 10.5,
+  "templates": [
+    {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "version": "tpl_00000000-0000-0000-0000-000000000001",
+      "label": "Typical",
+      "status": "READY",
+      "bake_status": "PENDING",
+      "manifest_path": "tenants/t/projects/p/bundles/tpl_00000000-0000-0000-0000-000000000001/template_manifest.json",
+      "floors": [
+        2,
+        3
+      ]
+    }
+  ],
+  "slots": [
+    {
+      "floor_number": 1,
+      "label": "Ground",
+      "status": "EMPTY",
+      "template_id": null,
+      "z_elevation_m": 0.0,
+      "floor_height_m": 4.5,
+      "ceiling_height_m": 4.2,
+      "alignment_offset_xy": [
+        0.0,
+        0.0
+      ],
+      "alignment_source": "AUTO",
+      "unit_prefix": "A",
+      "units": []
+    },
+    {
+      "floor_number": 2,
+      "label": "Floor 2",
+      "status": "READY",
+      "template_id": "00000000-0000-0000-0000-000000000001",
+      "z_elevation_m": 4.5,
+      "floor_height_m": 3.0,
+      "ceiling_height_m": 2.7,
+      "alignment_offset_xy": [
+        0.5,
+        -0.25
+      ],
+      "alignment_source": "MANUAL",
+      "unit_prefix": "A",
+      "units": [
+        {
+          "unit_code": "A-201",
+          "local_unit_id": "U01",
+          "pick_shell_id": "U01"
+        },
+        {
+          "unit_code": "A-202",
+          "local_unit_id": "U02",
+          "pick_shell_id": "U02"
+        }
+      ]
+    },
+    {
+      "floor_number": 3,
+      "label": "Floor 3",
+      "status": "READY",
+      "template_id": "00000000-0000-0000-0000-000000000001",
+      "z_elevation_m": 7.5,
+      "floor_height_m": 3.0,
+      "ceiling_height_m": 2.7,
+      "alignment_offset_xy": [
+        0.0,
+        0.0
+      ],
+      "alignment_source": "AUTO",
+      "unit_prefix": "A",
+      "units": [
+        {
+          "unit_code": "A-301",
+          "local_unit_id": "U01",
+          "pick_shell_id": "U01"
+        },
+        {
+          "unit_code": "A-302",
+          "local_unit_id": "U02",
+          "pick_shell_id": "U02"
+        }
+      ]
+    }
+  ]
+}
