@@ -1,12 +1,16 @@
 import argparse
 import asyncio
+import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from strataiq_studio.agents.models import DesignJobContext
 from strataiq_studio.config import Settings
+from strataiq_studio.learning.feedback import HitlFeedbackMessage, process_feedback
+from strataiq_studio.lineage.tracker import sha256_file
 from strataiq_studio.logging_setup import configure_logging
-from strataiq_studio.worker import consume_jobs, run_ai_design_substep
+from strataiq_studio.worker import consume_jobs, run_design_step
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -18,6 +22,16 @@ def build_parser() -> argparse.ArgumentParser:
     ai_design = subcommands.add_parser("ai-design", help="Run only the AI Art Director step on a job dir")
     ai_design.add_argument("--job-dir", type=Path, required=True)
     ai_design.add_argument("--brief", default="Modern, warm, family-friendly apartment.")
+    ai_design.add_argument("--tenant-id", default="local-dev")
+    ai_design.add_argument("--project-id", default="local-project")
+    ai_design.add_argument("--job-id", default=None)
+    ai_design.add_argument("--source-file", type=Path, default=None)
+    feedback = subcommands.add_parser("record-feedback", help="Record a human edit of an AI-generated patch")
+    feedback.add_argument("--tenant-id", required=True)
+    feedback.add_argument("--ai-patch", type=Path, required=True)
+    feedback.add_argument("--human-patch", type=Path, required=True)
+    feedback.add_argument("--operator-id", default=None)
+    feedback.add_argument("--job-dir", type=Path, default=None)
     return parser
 
 
@@ -32,8 +46,33 @@ def main(argv: Sequence[str] | None = None) -> int:
         asyncio.run(consume_jobs(Settings()))
         return 0
     if args.command == "ai-design":
-        result = asyncio.run(run_ai_design_substep(args.job_dir, args.brief, Settings()))
-        sys.stdout.write(f"{result.model_dump_json() if result else 'AI design disabled'}\n")
+        settings = Settings()
+        ctx = DesignJobContext(
+            job_id=args.job_id or args.job_dir.name,
+            tenant_id=args.tenant_id,
+            project_id=args.project_id,
+            job_dir=args.job_dir,
+            brief=args.brief,
+            source_drawing_sha256=sha256_file(args.source_file) if args.source_file else "",
+            policy_snapshot={
+                "agent_provider": settings.agent_provider.value,
+                "self_learning_enabled": settings.self_learning_enabled,
+                "ai_design_max_turns": settings.ai_design_max_turns,
+            },
+        )
+        result = asyncio.run(run_design_step(ctx, settings))
+        sys.stdout.write(f"{result.model_dump_json(exclude={'steps', 'patch'}) if result else 'AI design disabled'}\n")
+        return 0
+    if args.command == "record-feedback":
+        message = HitlFeedbackMessage(
+            tenant_id=args.tenant_id,
+            ai_generated_patch=json.loads(args.ai_patch.read_text(encoding="utf-8")),
+            human_approved_patch=json.loads(args.human_patch.read_text(encoding="utf-8")),
+            operator_id=args.operator_id,
+            job_dir=args.job_dir,
+        )
+        summary = process_feedback(message, Settings())
+        sys.stdout.write(f"{summary.model_dump_json() if summary else 'self-learning disabled'}\n")
         return 0
     parser.print_help()
     return 0

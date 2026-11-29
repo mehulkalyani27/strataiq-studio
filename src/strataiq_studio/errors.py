@@ -18,13 +18,21 @@ class BudgetExceededError(PipelineError):
     code = "BUDGET_EXCEEDED"
 
 
-class SandboxLimitError(PipelineError):
-    code = "SANDBOX_LIMIT_EXCEEDED"
-
-
 class GuardrailViolationError(PipelineError):
     code = "GUARDRAIL_REJECTED"
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 class AiDesignError(PipelineError):
     code = "AI_DESIGN_FAILED"
+
+
+class SandboxViolationError(PipelineError):
+    code = "SANDBOX_VIOLATION"
+
+
+class SandboxLimitError(BaseException):  # noqa: N818
+    """Raised from the trace hook; deliberately not an Exception so scripts cannot swallow it."""

@@ -1,13 +1,17 @@
 import logging
-from pathlib import Path
 
 import redis.asyncio as redis
 
-from strataiq_studio.ai_design.base import AiDesignResult, AiDesignStatus
-from strataiq_studio.ai_design.defaults import ensure_default_patch
-from strataiq_studio.ai_design.factory import get_design_agent
+from strataiq_studio.agents.defaults import ensure_default_patch
+from strataiq_studio.agents.models import AiDesignStatus, DesignJobContext, DesignRunResult
+from strataiq_studio.agents.orchestrator import DesignOrchestrator
 from strataiq_studio.config import Settings
+from strataiq_studio.constants import FEEDBACK_QUEUE_NAME
+from strataiq_studio.learning.feedback import HitlFeedbackMessage, process_feedback
+from strataiq_studio.learning.preference_store import PreferenceStore
+from strataiq_studio.llm.factory import get_llm_provider
 from strataiq_studio.models import PipelineStage
+from strataiq_studio.observability.mlflow_tracker import MlflowRunTracker
 
 logger = logging.getLogger(__name__)
 
@@ -22,25 +26,38 @@ STAGE_ORDER: tuple[PipelineStage, ...] = (
 AI_DESIGN_SUBSTEP_PARENT: PipelineStage = PipelineStage.RECONSTRUCTING
 
 
-async def run_ai_design_substep(job_dir: Path, brief: str, settings: Settings) -> AiDesignResult | None:
+async def run_design_step(ctx: DesignJobContext, settings: Settings) -> DesignRunResult | None:
     """Optional, fail-safe step reported under RECONSTRUCTING; never raises into the pipeline."""
     try:
-        agent = get_design_agent(settings)
-        if agent is None:
+        llm = get_llm_provider(settings)
+        if llm is None:
             return None
-        return await agent.run_design_pass(job_dir, brief)
+        orchestrator = DesignOrchestrator(
+            llm,
+            tracker=MlflowRunTracker(settings.mlflow_tracking_uri, settings.mlflow_experiment_name, ctx.job_dir),
+            preference_store=PreferenceStore(settings.preference_store_dir),
+            self_learning_enabled=settings.self_learning_enabled,
+        )
+        return await orchestrator.run(ctx)
     except Exception as error:  # noqa: BLE001
-        logger.warning("AI design substep failed, using default patch: %s", error)
-        ensure_default_patch(job_dir)
-        return AiDesignResult(
-            status=AiDesignStatus.FALLBACK_DEFAULTS,
-            provider=settings.agent_provider,
-            error=str(error),
+        logger.warning("design step failed, using default patch: %s", error)
+        ensure_default_patch(ctx.job_dir)
+        return DesignRunResult(
+            status=AiDesignStatus.FALLBACK_DEFAULTS, provider=settings.agent_provider, error=str(error)
         )
 
 
 BLOCKING_POP_TIMEOUT_SECS = 5
 SOCKET_TIMEOUT_MARGIN_SECS = 5
+
+
+def handle_feedback_payload(payload: str, settings: Settings) -> None:
+    try:
+        summary = process_feedback(HitlFeedbackMessage.model_validate_json(payload), settings)
+    except ValueError as error:
+        logger.warning("discarding invalid HITL feedback message: %s", error)
+        return
+    logger.info("recorded HITL feedback: %s", summary.model_dump_json() if summary else "self-learning disabled")
 
 
 async def consume_jobs(settings: Settings) -> None:
@@ -53,14 +70,17 @@ async def consume_jobs(settings: Settings) -> None:
     logger.info("worker listening on %s", settings.queue_name)
     try:
         while True:
-            item = await client.blpop([settings.queue_name], timeout=BLOCKING_POP_TIMEOUT_SECS)
+            item = await client.blpop([settings.queue_name, FEEDBACK_QUEUE_NAME], timeout=BLOCKING_POP_TIMEOUT_SECS)
             if item is None:
                 continue
-            _, job_id = item
+            queue, payload = item
+            if str(queue) == FEEDBACK_QUEUE_NAME:
+                handle_feedback_payload(str(payload), settings)
+                continue
             try:
-                await process_job(str(job_id), settings)
+                await process_job(str(payload), settings)
             except NotImplementedError:
-                logger.warning("job %s skipped: pipeline stages are not implemented yet", job_id)
+                logger.warning("job %s skipped: pipeline stages are not implemented yet", payload)
     finally:
         await client.aclose()
 

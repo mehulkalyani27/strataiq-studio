@@ -145,6 +145,8 @@ class MaterialBinding(BaseModel):
     anchor: MultiAnchorKey
     surface_class: str
     preset_id: str
+    persona_id: str | None = None
+    lineage_step_id: str | None = None
 
 
 class LightingRig(BaseModel):
@@ -153,6 +155,8 @@ class LightingRig(BaseModel):
     sun_azimuth_deg: float
     room_light_kelvin: int
     exposure: float
+    persona_id: str | None = None
+    lineage_step_id: str | None = None
 
 
 class StagingAsset(BaseModel):
@@ -160,6 +164,8 @@ class StagingAsset(BaseModel):
     asset_id: str
     position_xz: tuple[float, float]
     rotation_deg: float
+    persona_id: str | None = None
+    lineage_step_id: str | None = None
 
 
 class CameraWaypoint(BaseModel):
@@ -167,6 +173,17 @@ class CameraWaypoint(BaseModel):
     label: str
     position_xyz: tuple[float, float, float]
     look_at_xyz: tuple[float, float, float]
+    persona_id: str | None = None
+    lineage_step_id: str | None = None
+
+
+class PersonaAuditSummary(BaseModel):
+    persona_id: str
+    sdk_calls_count: int = Field(ge=0)
+    guardrail_rejections_count: int = Field(ge=0)
+    duration_ms: int = Field(ge=0)
+    score: float | None = Field(default=None, ge=0.0, le=1.0)
+    summary: str
 
 
 class AiDesignAudit(BaseModel):
@@ -175,6 +192,13 @@ class AiDesignAudit(BaseModel):
     generated_at_utc: datetime
     guardrail_rejections_count: int = Field(ge=0)
     human_approved: bool
+    code_mode_enabled: bool = True
+    lineage_id: str | None = None
+    lineage_sha256: str | None = None
+    mlflow_run_id: str | None = None
+    mlflow_experiment_id: str | None = None
+    critic_score: float | None = Field(default=None, ge=0.0, le=1.0)
+    persona_summaries: list[PersonaAuditSummary] = Field(default_factory=list)
 
 
 class HitlOverridePatch(BaseModel):

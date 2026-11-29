@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -18,7 +19,13 @@ def test_schemas_load(schema_name: str) -> None:
 
 def test_pipeline_stages() -> None:
     assert [stage.value for stage in PipelineStage] == [
-        "QUEUED", "PARSING", "RECONSTRUCTING", "BAKING", "COMPRESSING", "READY", "FAILED",
+        "QUEUED",
+        "PARSING",
+        "RECONSTRUCTING",
+        "BAKING",
+        "COMPRESSING",
+        "READY",
+        "FAILED",
     ]
 
 
@@ -45,3 +52,28 @@ def test_budget_violations() -> None:
 
 def test_cli_without_command_prints_help() -> None:
     assert cli.main([]) == 0
+
+
+def test_audit_and_provenance_fields_match_schema() -> None:
+    from strataiq_studio.models import (  # noqa: PLC0415
+        AiDesignAudit,
+        CameraWaypoint,
+        LightingRig,
+        MaterialBinding,
+        PersonaAuditSummary,
+        StagingAsset,
+    )  # fmt: skip
+
+    props = load_schema("hitl_override_patch")["properties"]
+    audit = props["ai_design_audit"]["oneOf"][1]["properties"]
+    assert set(AiDesignAudit.model_fields) == set(audit)
+    summary = audit["persona_summaries"]["items"]["properties"]
+    assert set(PersonaAuditSummary.model_fields) == set(summary)
+    nested: dict[Any, Any] = {
+        MaterialBinding: props["material_bindings"]["items"]["properties"],
+        LightingRig: props["lighting_rig"]["oneOf"][1]["properties"],
+        StagingAsset: props["staging_assets"]["items"]["properties"],
+        CameraWaypoint: props["camera_waypoints"]["items"]["properties"],
+    }
+    for model, properties in nested.items():
+        assert set(model.model_fields) == set(properties), model.__name__

@@ -27,3 +27,7 @@ class Settings(BaseSettings):
     ai_design_timeout_sec: int = Field(default=120, gt=0)
     ai_design_max_turns: int = Field(default=12, gt=0)
     ai_design_max_tokens: int = Field(default=8192, gt=0)
+    mlflow_tracking_uri: str = "http://localhost:5000"
+    mlflow_experiment_name: str = "strataiq-studio-art-director"
+    self_learning_enabled: bool = True
+    preference_store_dir: Path = Field(default=Path(".work/preferences"))

@@ -21,27 +21,35 @@ The Dockerfile bundles Blender 4.2 (headless), Node 22 with `@gltf-transform/cli
 - `constants.py`, `errors.py` (`PipelineError` hierarchy), `contracts.py` (schema-validated loading), `config.py` (validated settings)
 - `ingestion/`, `baking/`, `optimization/`, `versioning/`, `ai_tagging/` single-purpose stages; each boundary validates input before work starts
 
-## AI Art Director (MCP)
+## AI Art Director (Code Mode)
 
-The Art Director never generates meshes or Blender scripts. It only calls 7 schema-validated MCP tools that edit `<job_dir>/hitl_override_patch.json` (validated against `contracts/hitl_override_patch.schema.json`) after deterministic guardrails (IFC material ontology, 2D wall/door/furniture collision, safe lighting ranges, camera inside floor bounds). Rejections return `GUARDRAIL_REJECTED: ...` so the agent can self-correct. A human must still approve the draft in the frontend.
+Five personas design the scene by writing short Python scripts against one typed SDK (`sdk: StrataSceneSDK`, `src/strataiq_studio/code_mode/`). The LLM never produces geometry and never runs arbitrary code: every script is parsed with `ast`, checked against a whitelist, and executed in a locked namespace (only `sdk`, `math` and a handful of pure builtins; no imports, files, network, `with`/`try`, function definitions or underscore attributes) with a 5s timeout and an instruction cap. A persona can only call the SDK methods it is entitled to. The SDK mutates a declarative `HitlOverridePatch` (`contracts/hitl_override_patch.schema.json`) after deterministic guardrails (IFC material ontology, wall/door/furniture clearance with a 0.9m door path, safe lighting ranges, camera inside floor bounds). Every patch entry is tagged with `persona_id` and `lineage_step_id`.
 
-The step runs as a sub-step of `RECONSTRUCTING` (the 7-stage enum is unchanged) and is fail-safe: any adapter error falls back to a default patch.
+| Persona | SDK calls | Output |
+|---|---|---|
+| `spatial_architect` | `set_camera_tour` | spawn + tour waypoints |
+| `material_specifier` | `list_materials`, `assign_material` | floors, facade, ceilings (uses tenant priors) |
+| `lighting_director` | `set_lighting` | baking-ready lighting rig (uses tenant priors) |
+| `staging_specialist` | `list_staging_assets`, `place_asset` | furniture; retries once after a guardrail rejection |
+| `design_critic` | none (deterministic) | 0.0-1.0 score; at most 1 targeted refinement of the weakest persona |
 
-Run the MCP server (stdio, or `--transport streamable-http --port 8765`) on a job dir containing `floorplan.json`:
+The 7-stage `PipelineStage` enum is unchanged: the design step runs under `RECONSTRUCTING` and is fail-safe (any failure writes a default patch).
 
 ```sh
-python -m strataiq_studio.mcp_server.server --workspace /path/to/job_dir
+strataiq-studio ai-design --job-dir /path/to/job_dir --tenant-id acme --project-id aurelia --brief "Warm modern 2BHK"
 ```
 
-Try it interactively with Gemini CLI (`.gemini/settings.json` registers `strataiq_art_director`):
+`job_dir` needs a `floorplan.json`. Outputs: `hitl_override_patch.json`, `lineage.json`, `code_mode_scripts/`.
 
-```sh
-export STRATAIQ_JOB_DIR=/path/to/job_dir   # contains floorplan.json
-cd strataiq-studio && gemini             # then run /mcp to list the 7 tools
-strataiq-studio ai-design --job-dir "$STRATAIQ_JOB_DIR" --brief "Warm modern 2BHK"   # headless
-```
+**Providers** (`AGENT_PROVIDER`): `GEMINI_CLI` runs `gemini -p ... --output-format json` using your already-authenticated local CLI from an empty scratch directory (no API key, no MCP config); `API_GEMINI` / `API_LITELLM` and `LOCAL_VLLM` are typed stubs behind the same `LlmRuntimeProvider` protocol; `DISABLED` skips the step. Only the provider layer knows which model is used.
 
-Switch provider with `AGENT_PROVIDER` in `.env`: `GEMINI_CLI` (local, default in `.env.example`), `API_GEMINI` / `API_LITELLM` (cloud, 10s per-inference cap, stub), `LOCAL_VLLM` (needs `LOCAL_VLLM_BASE_URL`, 600s cold-start TTL, stub), or `DISABLED`. `mcp` is pinned `<2` because 2.x renamed `FastMCP`.
+**Lineage**: `lineage.json` records input hashes (source drawing, floorplan, policy snapshot), every agent step (script text and sha256, SDK calls, guardrail rejections, duration), the patch hash and, later, the compiled GLB hash and human sign-off. `lineage_sha256` covers the design-time content only, so it stays stable when baking and sign-off are added.
+
+**Self-learning**: `PreferenceStore` keeps priors per tenant (one directory each, ids validated; nothing spans tenants). `strataiq-studio record-feedback --tenant-id T --ai-patch a.json --human-patch h.json` (or a message on the `strataiq:studio:hitl-feedback` Redis queue, which the worker consumes) diffs the AI and human patches, updates EMA-weighted priors and reports `acceptance_rate`. Disable with `SELF_LEARNING_ENABLED=false`.
+
+**MLflow**: each run logs a parent run (tags `tenant_id`, `project_id`, `agent_provider`, `source_sha256`; metrics `total_agent_duration_ms`, `critic_final_score`, `guardrail_rejection_rate`, later `human_acceptance_rate`), one child run per step (`duration_ms`, `ast_valid`, `guardrail_rejections`, `critic_score`) and the patch, lineage and scripts as artifacts. If MLflow is unreachable it degrades to `mlflow_fallback.jsonl` in the job dir; telemetry never fails a job. Set `MLFLOW_TRACKING_URI` (a `sqlite:///...` URI also works without a server).
+
+Limits: the sandbox is in-process (AST whitelist, trace-based timeout and instruction cap). It does not bound memory, so for untrusted multi-tenant production run it in an isolate or subprocess; the SDK signatures are kept simple for that move.
 
 ## Worker
 
