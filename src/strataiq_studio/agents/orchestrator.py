@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -55,7 +56,7 @@ PERSONAS_BY_ID = {persona.persona_id: persona for persona in persona_defs.PERSON
 REFINE_NODE = "refine"
 
 
-MAX_DRAWING_MARKDOWN_CHARS = 12000
+MAX_DRAWING_MARKDOWN_CHARS = 16000
 
 
 def _load_drawing(job_dir: Path, raw_floorplan: dict[str, Any]) -> DrawingSpec | None:
@@ -63,9 +64,19 @@ def _load_drawing(job_dir: Path, raw_floorplan: dict[str, Any]) -> DrawingSpec |
     return DrawingSpec.model_validate(raw) if isinstance(raw, dict) else None
 
 
+LOW_VALUE_SECTIONS = ("Layers", "Annotations", "Machine-readable")
+
+
+def _prioritised(markdown: str) -> str:
+    """Rooms, openings and walls matter most to the personas; layer inventory, raw text and the JSON twin go first."""
+    sections = re.split(r"(?m)^(?=## )", markdown)
+    kept = [s for s in sections if not any(key in s.split("\n", 1)[0] for key in LOW_VALUE_SECTIONS)]
+    return "".join(kept)[:MAX_DRAWING_MARKDOWN_CHARS]
+
+
 def _read_drawing_markdown(job_dir: Path) -> str:
     path = job_dir / DRAWING_SPEC_FILENAME
-    return path.read_text(encoding="utf-8")[:MAX_DRAWING_MARKDOWN_CHARS] if path.exists() else ""
+    return _prioritised(path.read_text(encoding="utf-8")) if path.exists() else ""
 
 
 @dataclass

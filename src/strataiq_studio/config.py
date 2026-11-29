@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     ai_design_max_tokens: int = Field(default=8192, gt=0)
     mlflow_tracking_uri: str = "http://localhost:5000"
     mlflow_experiment_name: str = "strataiq-studio-art-director"
+    mlflow_artifact_root: str | None = None
     self_learning_enabled: bool = True
     memory_llm_enrichment: bool = False
     backend_api_url: str = "http://localhost:8080"

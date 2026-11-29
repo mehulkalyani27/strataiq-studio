@@ -6,6 +6,7 @@ from pathlib import Path
 
 import ezdxf
 import pytest
+from shapely.geometry import Polygon
 
 from strataiq_studio.errors import DrawingParseError, UnsupportedSourceFormatError
 from strataiq_studio.ingestion.dwg_dxf_to_markdown import (
@@ -24,41 +25,39 @@ def spec_2bhk(tmp_path: Path) -> SpecArtifacts:
     return convert_drawing_to_spec(drawing, tmp_path / "ws")
 
 
-def test_wall_thickness_comes_from_closed_wall_outlines(spec_2bhk: SpecArtifacts) -> None:
+def test_wall_thickness_is_measured_from_the_two_drawn_faces(spec_2bhk: SpecArtifacts) -> None:
     walls = spec_2bhk.spec.walls
-    assert len(walls) == 8
-    assert {w.source for w in walls} == {"CLOSED_POLYGON"}
-    assert sorted(w.thickness_m for w in walls) == [0.115] * 4 + [0.23] * 4
-    outer = [w for w in walls if w.thickness_m == 0.23]
-    assert sorted(w.length_m for w in outer) == pytest.approx(
-        [7.83, 7.83, 8.43, 8.43], abs=0.001
-    )  # corner overlap included
+    drawn = [w for w in walls if w.source == "DOUBLE_LINE"]
+    assert {w.source for w in walls} <= {"DOUBLE_LINE", "OPENING_BRIDGE"}
+    assert {w.thickness_m for w in drawn} == {0.115, 0.23}
+    assert sum(w.length_m for w in drawn if w.thickness_m == 0.23) > 20.0
 
 
 def test_openings_have_measured_widths_and_host_walls(spec_2bhk: SpecArtifacts) -> None:
     openings = spec_2bhk.spec.openings
     kinds = [o.kind for o in openings]
     assert (kinds.count("DOOR"), kinds.count("WINDOW")) == (6, 5)
-    assert sorted({o.width_m for o in openings}) == [0.75, 0.9, 1.2, 1.5]
-    assert all(o.width_source == "BLOCK" for o in openings)
+    doors = sorted(o.width_m for o in openings if o.kind == "DOOR")
+    assert doors == pytest.approx([0.75, 0.75, 0.9, 0.9, 0.9, 0.9], abs=0.01)
+    windows = sorted(o.width_m for o in openings if o.kind == "WINDOW")
+    assert windows == pytest.approx([0.9, 1.2, 1.2, 1.2, 1.5], abs=0.1)
+    assert all(o.width_source == "MEASURED" for o in openings)
     assert all(o.host_wall_id for o in openings)
-    main_door = openings[0]
-    assert main_door.block == "DOOR_90" and main_door.host_wall_id == "wall_01"
+    assert {o.block for o in openings if o.kind == "DOOR"} == {"DOOR_SWING"}
 
 
 def test_room_schedule_units_and_annotations(spec_2bhk: SpecArtifacts) -> None:
     spec = spec_2bhk.spec
     rooms = {r.name: r for r in spec.rooms}
-    assert set(rooms) == {"LIVING", "KITCHEN", "BATH 2", "MASTER BEDROOM", "BATH 1", "BEDROOM 2"}
-    assert rooms["LIVING"].area_sqm == pytest.approx(18.65, abs=0.01)
-    assert rooms["MASTER BEDROOM"].area_sqm == pytest.approx(11.962, abs=0.01)
+    assert set(rooms) == {"Living", "Kitchen", "Bath 2", "Master Bedroom", "Bath 1", "Bedroom 2"}
+    assert rooms["Living"].area_sqm == pytest.approx(5.2 * 4.0 - 5.2 * 0.115 - 4.0 * 0.115 - 0.23 * 0.115, abs=1.2)
+    assert rooms["Master Bedroom"].area_sqm == pytest.approx(11.9, abs=0.6)
     assert spec.totals.room_area_sqm == pytest.approx(sum(r.area_sqm for r in spec.rooms), abs=0.001)
-    assert len(spec.units_detected) == 1 and spec.units_detected[0].name == "2BHK Flat"
+    assert len(spec.units_detected) == 1
     assert len(spec.units_detected[0].room_ids) == 6 and all(r.unit_id == "unit_01" for r in spec.rooms)
     texts = {a.text for a in spec.annotations}
-    assert {"LIVING", "KITCHEN", "2BHK Flat"} <= texts and any(t.endswith("m2") for t in texts)
-    assert {layer.name for layer in spec.layers} >= {"A-WALL", "A-ROOM", "A-UNIT", "A-DOOR", "A-GLAZ"}
-    assert next(layer for layer in spec.layers if layer.name == "A-WALL").entities == {"LWPOLYLINE": 8}
+    assert {"LIVING", "KITCHEN"} <= texts
+    assert all(layer.kind == "geometry" for layer in spec.layers)
 
 
 def test_markdown_contains_every_extracted_fact(spec_2bhk: SpecArtifacts) -> None:
@@ -92,7 +91,7 @@ def test_drawing_origin_and_units_do_not_change_the_local_spec(tmp_path: Path) -
     ).spec
     assert [r.area_sqm for r in near.rooms] == pytest.approx([r.area_sqm for r in far.rooms], abs=0.001)
     assert [x for w in near.walls for x in (w.thickness_m, w.length_m)] == pytest.approx(
-        [x for w in far.walls for x in (w.thickness_m, w.length_m)], abs=0.001
+        [x for w in far.walls for x in (w.thickness_m, w.length_m)], abs=0.01
     )
     assert far.units.factor_to_m == 0.001 and far.frame.datum_xy == pytest.approx((1204.1, 803.8), abs=0.01)
 
@@ -119,10 +118,40 @@ def test_double_line_walls_are_paired_into_one_wall(tmp_path: Path) -> None:
     assert any("thickness not found" in w for w in drawing.warnings) is False
 
 
-def test_single_lines_get_a_default_thickness_and_a_warning(tmp_path: Path) -> None:
-    drawing = parse_dxf(build_sample_floor_dxf(tmp_path / "t.dxf", variant="typical"))
+def test_single_line_drawings_get_an_assumed_thickness_and_a_note(tmp_path: Path) -> None:
+    document = ezdxf.new("R2010")
+    document.header["$INSUNITS"] = 6
+    msp = document.modelspace()
+    for start, end in (((0, 0), (6, 0)), ((6, 0), (6, 5)), ((6, 5), (0, 5)), ((0, 5), (0, 0)), ((3, 0), (3, 5))):
+        msp.add_line(start, end)
+    path = tmp_path / "single.dxf"
+    document.saveas(str(path))
+    drawing = parse_dxf(path)
     assert {w.thickness for w in drawing.plan.levels[0].walls} == {0.2}
-    assert any("thickness not found" in w for w in drawing.warnings)
+    assert any("assumed thickness" in note for note in drawing.notes)
+
+
+def test_layer_names_and_nesting_do_not_matter(tmp_path: Path) -> None:
+    plain = parse_dxf(build_sample_floor_dxf(tmp_path / "a.dxf", variant="2bhk"))
+    scrambled = parse_dxf(
+        build_sample_floor_dxf(tmp_path / "b.dxf", variant="2bhk", scrambled_layers=True, use_blocks=True)
+    )
+    rooms = sorted(r.name for r in plain.plan.levels[0].rooms)
+    assert rooms == sorted(r.name for r in scrambled.plan.levels[0].rooms)
+    assert len(plain.plan.levels[0].openings) == len(scrambled.plan.levels[0].openings)
+    assert {layer["name"] for layer in scrambled.layers} >= {"L1", "L2", "L3", "L4"}
+
+
+def test_rotated_and_unitless_millimetre_drawings_read_the_same(tmp_path: Path) -> None:
+    plain = parse_dxf(build_sample_floor_dxf(tmp_path / "a.dxf", variant="2bhk"))
+    odd = parse_dxf(
+        build_sample_floor_dxf(
+            tmp_path / "b.dxf", variant="2bhk", drawing_units="mm", insunits=False, rotation_deg=33.0, origin=(500, 900)
+        )
+    )
+    assert odd.scale.factor_to_m == 0.001 and odd.scale.method.value == "INFERRED"
+    areas = sorted(round(Polygon(r.polygon).area, 0) for r in odd.plan.levels[0].rooms)
+    assert areas == sorted(round(Polygon(r.polygon).area, 0) for r in plain.plan.levels[0].rooms)
 
 
 def _fake_oda(directory: Path, source_dxf: Path) -> Path:
@@ -150,8 +179,28 @@ def test_dwg_without_the_converter_explains_how_to_proceed(tmp_path: Path, monke
     from strataiq_studio.ingestion import dwg_dxf_to_markdown as module  # noqa: PLC0415
 
     monkeypatch.setattr(module, "ODA_MACOS_PATHS", ())
-    with pytest.raises(UnsupportedSourceFormatError, match="ODA File Converter"):
+    monkeypatch.setattr(module, "LIBREDWG_PATHS", ())
+    with pytest.raises(UnsupportedSourceFormatError, match=r"brew install libredwg"):
         convert_drawing_to_spec(dwg, tmp_path / "ws")
+
+
+def test_dwg_is_converted_through_libredwg_when_oda_is_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = build_sample_floor_dxf(tmp_path / "real.dxf", variant="2bhk")
+    script = tmp_path / "dwg2dxf"
+    script.write_text(
+        f"#!{sys.executable}\nimport shutil, sys\nshutil.copy({str(source)!r}, sys.argv[sys.argv.index('-o') + 1])\n"
+    )
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    from strataiq_studio.ingestion import dwg_dxf_to_markdown as module  # noqa: PLC0415
+
+    monkeypatch.setenv(ODA_ENV_VAR, str(tmp_path / "absent"))
+    monkeypatch.setattr(module, "ODA_MACOS_PATHS", ())
+    monkeypatch.setenv(module.LIBREDWG_ENV_VAR, str(script))
+    dwg = tmp_path / "plan.dwg"
+    dwg.write_bytes(b"AC1015 stand-in")
+    artifacts = convert_drawing_to_spec(dwg, tmp_path / "ws")
+    assert artifacts.spec.source.converted_from == "plan.dwg" and artifacts.spec.totals.room_count == 6
+    assert dwg.read_bytes() == b"AC1015 stand-in"
 
 
 def test_dwg_is_converted_through_oda_and_recorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

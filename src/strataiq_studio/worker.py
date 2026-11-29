@@ -25,7 +25,9 @@ async def run_design_step(ctx: DesignJobContext, settings: Settings) -> DesignRu
         raise PipelineExecutionError("ai-design", "AGENT_PROVIDER is DISABLED; the design stage needs an LLM provider")
     orchestrator = DesignOrchestrator(
         llm,
-        tracker=MlflowRunTracker(settings.mlflow_tracking_uri, settings.mlflow_experiment_name),
+        tracker=MlflowRunTracker(
+            settings.mlflow_tracking_uri, settings.mlflow_experiment_name, settings.mlflow_artifact_root
+        ),
         memory=memory_engine_for(settings),
         self_learning_enabled=settings.self_learning_enabled,
     )

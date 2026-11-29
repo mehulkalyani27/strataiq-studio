@@ -29,9 +29,10 @@ class RunTracker(Protocol):
 class MlflowRunTracker:
     """Tracking is part of the audit trail, so every MLflow problem is raised with the tracking URI attached."""
 
-    def __init__(self, tracking_uri: str, experiment_name: str) -> None:
+    def __init__(self, tracking_uri: str, experiment_name: str, artifact_root: str | None = None) -> None:
         self._tracking_uri = tracking_uri
         self._experiment_name = experiment_name
+        self._artifact_root = artifact_root
         self._client: Any = None
         self._experiment_id: str | None = None
 
@@ -60,7 +61,11 @@ class MlflowRunTracker:
 
             client = MlflowClient(tracking_uri=self._tracking_uri)
             experiment = client.get_experiment_by_name(self._experiment_name)
-            experiment_id = experiment.experiment_id if experiment else client.create_experiment(self._experiment_name)
+            experiment_id = (
+                experiment.experiment_id
+                if experiment
+                else client.create_experiment(self._experiment_name, artifact_location=self._artifact_root)
+            )
         except Exception as error:
             raise self._fail(f"MLflow client setup failed: {error}", error) from error
         self._client, self._experiment_id = client, str(experiment_id)

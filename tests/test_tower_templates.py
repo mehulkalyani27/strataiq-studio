@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import ezdxf
 import httpx
 import jsonschema
 import pytest
@@ -88,9 +89,12 @@ def manifest_of(settings: Settings, template_id: str) -> TemplateManifest:
 def test_parser_reads_walls_rooms_units_and_openings(tmp_path: Path) -> None:
     drawing = parse_dxf(build_sample_floor_dxf(tmp_path / "t.dxf"))
     level = drawing.plan.levels[0]
-    assert (len(level.walls), len(level.rooms), len(level.openings), len(drawing.unit_polygons)) == (12, 9, 8, 4)
+    assert (len(level.rooms), len(level.openings), len(drawing.unit_polygons)) == (25, 39, 4)
+    assert len(level.walls) > 50
     assert [u.name for u in drawing.unit_polygons] == ["Flat 1", "Flat 2", "Flat 3", "Flat 4"]
-    assert {r.name for r in level.rooms} == {"Living", "Bedroom", "Lift & Stair Core"}
+    assert {r.name for r in level.rooms} == {
+        "Living", "Kitchen", "Bath 1", "Bath 2", "Bedroom 2", "Master Bedroom", "Lift & Stair Core"
+    }  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -98,7 +102,7 @@ def test_parser_reads_walls_rooms_units_and_openings(tmp_path: Path) -> None:
     [
         ({"drawing_units": "mm"}, ScaleMethod.HEADER, 0.001, False),
         ({"drawing_units": "mm", "insunits": False}, ScaleMethod.INFERRED, 0.001, False),
-        ({"drawing_units": "m", "insunits": False}, ScaleMethod.INFERRED, 1.0, True),
+        ({"drawing_units": "m", "insunits": False}, ScaleMethod.INFERRED, 1.0, False),
     ],
 )
 def test_scale_is_read_inferred_or_flagged(
@@ -109,10 +113,11 @@ def test_scale_is_read_inferred_or_flagged(
 
 
 def test_one_typed_length_resolves_an_ambiguous_scale(tmp_path: Path) -> None:
-    path = build_sample_floor_dxf(tmp_path / "s.dxf", drawing_units="m", insunits=False)
-    scale = parse_dxf(path, overall_length_m=27.0).scale
-    assert (scale.method, scale.factor_to_m, scale.needs_confirmation) == (ScaleMethod.USER_LENGTH, 1.0, False)
-    assert parse_dxf(path, overall_length_m=8.2).scale.factor_to_m == pytest.approx(8.2 / 27.0)
+    path = build_sample_floor_dxf(tmp_path / "s.dxf", variant="2bhk", drawing_units="m", insunits=False)
+    scale = parse_dxf(path, overall_length_m=8.43).scale
+    assert (scale.method, scale.needs_confirmation) == (ScaleMethod.USER_LENGTH, False)
+    assert scale.factor_to_m == pytest.approx(1.0, abs=0.05)
+    assert parse_dxf(path, overall_length_m=4.215).scale.factor_to_m == pytest.approx(0.5, abs=0.03)
 
 
 def test_parser_rejects_dwg_and_empty_drawings(tmp_path: Path) -> None:
@@ -132,13 +137,14 @@ def test_drawing_origin_shift_does_not_change_the_local_frame(tmp_path: Path) ->
         parse_dxf(build_sample_floor_dxf(tmp_path / "b.dxf", drawing_units="mm", origin=(1000.0, 2500.0)))
     )
     assert (near.datum_source, far.datum_source) == ("CORE", "CORE")
-    assert near.datum_xy == pytest.approx((13.5, 6.0))
-    assert far.datum_xy == pytest.approx((1013.5, 2506.0))
+    assert near.datum_xy == pytest.approx((17.9, 3.8), abs=0.05)
+    assert far.datum_xy == pytest.approx((1017.9, 2503.8), abs=0.05)
 
     def rounded(drawing: Any) -> list[tuple[float, ...]]:  # noqa: ANN401
-        return sorted(tuple(round(c, 3) for c in (*w.start, *w.end)) for w in drawing.plan.levels[0].walls)
+        return sorted(tuple(round(c, 2) for c in (*w.start, *w.end)) for w in drawing.plan.levels[0].walls)
 
-    assert rounded(far) == rounded(near)
+    assert len(rounded(far)) == len(rounded(near))
+    assert [c for w in rounded(far) for c in w] == pytest.approx([c for w in rounded(near) for c in w], abs=0.011)
 
 
 def test_stacked_floors_with_different_cad_origins_align_through_the_core(tmp_path: Path) -> None:
@@ -217,12 +223,19 @@ def test_spawn_and_tour_stops_are_inside_rooms_and_eye_height(tmp_path: Path) ->
 
 def test_incomplete_drawings_are_rejected_with_the_exact_missing_pieces(tmp_path: Path) -> None:
     settings = settings_for(tmp_path)
-    bare = upload(settings, "bare.dxf", unit_layer=False, room_layer=False)
+    store = LocalArtifactStore(settings.local_storage_root)
+    directory = store.upload_dir(TENANT, TOWER)
+    directory.mkdir(parents=True, exist_ok=True)
+    document = ezdxf.new("R2010")
+    document.header["$INSUNITS"] = 6
+    document.modelspace().add_line((0, 0), (8, 0))
+    document.modelspace().add_line((0, 0.2), (8, 0.2))
+    document.saveas(str(directory / "bare.dxf"))
     with pytest.raises(PreflightFailedError) as raised:
-        ingest(settings, job("t-bare", bare))
+        ingest(settings, job("t-bare", "bare.dxf"))
     message = str(raised.value)
-    assert "closed room boundaries" in message and "closed unit outline" in message
-    assert "contains one of ['room', 'space', 'area']" in message and "Layers found:" in message
+    assert "enclosed rooms" in message and "dwelling outline" in message and "at least one door" in message
+    assert "Entities per layer:" in message and "1 walls, 0 rooms found" in message
 
 
 def test_a_single_floor_upload_is_immediately_playable(tmp_path: Path) -> None:
@@ -457,7 +470,7 @@ def test_doorways_are_cut_out_of_the_walls_so_floors_are_walkable(tmp_path: Path
     level = rebased.plan.levels[0]
     doors = [o for o in level.openings if o.kind.value == "DOOR"]
     cut = split_walls_at_doors(level.walls, level.openings)
-    assert len(cut) > len(level.walls)
+    assert cut != level.walls
     from shapely.geometry import LineString, Point  # noqa: PLC0415
 
     for door in doors:

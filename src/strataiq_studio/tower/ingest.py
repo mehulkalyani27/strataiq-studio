@@ -17,7 +17,7 @@ from strataiq_studio.contracts import validate_against_contract
 from strataiq_studio.errors import PipelineExecutionError, UnsupportedSourceFormatError
 from strataiq_studio.geometry.scene_plan import SCENE_PLAN_FILENAME
 from strataiq_studio.ingestion.drawing_spec import build_drawing_spec, render_markdown
-from strataiq_studio.ingestion.dwg_dxf_to_markdown import spec_twin_sha256
+from strataiq_studio.ingestion.dwg_dxf_to_markdown import convert_dwg_to_dxf, spec_twin_sha256
 from strataiq_studio.ingestion.dxf_parser import parse_dxf
 from strataiq_studio.ingestion.preflight import validate_drawing
 from strataiq_studio.ingestion.source_format import SourceFormat, detect_source_format
@@ -103,7 +103,9 @@ async def _design(  # noqa: PLR0913, PLR0917
     )  # fmt: skip
     orchestrator = DesignOrchestrator(
         provider,
-        tracker=MlflowRunTracker(settings.mlflow_tracking_uri, settings.mlflow_experiment_name),
+        tracker=MlflowRunTracker(
+            settings.mlflow_tracking_uri, settings.mlflow_experiment_name, settings.mlflow_artifact_root
+        ),
         memory=memory_engine_for(settings),
         self_learning_enabled=settings.self_learning_enabled,
     )
@@ -116,17 +118,20 @@ async def run_floor_ingest(
 ) -> TemplateCompletion:
     """Drawing -> datum-centred template with alignment, design patch and a runtime manifest."""
     store = LocalArtifactStore(settings.local_storage_root)
-    if (
-        job.scope is FloorScope.FULL_BUILDING_3D
-        or detect_source_format(Path(job.upload_filename)) is not SourceFormat.DXF
-    ):
+    if job.scope is FloorScope.FULL_BUILDING_3D or detect_source_format(Path(job.upload_filename)) not in {
+        SourceFormat.DXF,
+        SourceFormat.DWG,
+    }:
         raise UnsupportedSourceFormatError(
-            "Only 2D DXF floor plans are supported so far; "
+            "Only 2D DWG/DXF floor plans are supported so far; "
             "IFC/FBX storey slicing (FULL_BUILDING_3D) is not implemented yet"
         )
     upload = store.read_upload(job.tenant_id, job.tower_id, job.upload_filename)
     ceiling = round(job.default_floor_height_m - SLAB_THICKNESS_M, 3)
-    drawing = parse_dxf(upload, ceiling_height_m=ceiling, overall_length_m=job.overall_length_m)
+    job_dir = store.workspace_dir(job.tenant_id, job.job_id)
+    job_dir.mkdir(parents=True, exist_ok=True)
+    working = convert_dwg_to_dxf(upload, job_dir / "converted") if upload.suffix.lower() == ".dwg" else upload
+    drawing = parse_dxf(working, ceiling_height_m=ceiling, overall_length_m=job.overall_length_m)
     validate_drawing(drawing)
     rebased = rebase_to_datum(drawing)
     play = build_playable(rebased.plan, rebased.unit_polygons)
@@ -145,12 +150,17 @@ async def run_floor_ingest(
     centre = bbox_center(plan)
     alignment = compute_alignment(walls, rebased.core_local, centre, reference)
 
-    job_dir = store.workspace_dir(job.tenant_id, job.job_id)
-    job_dir.mkdir(parents=True, exist_ok=True)
     plan_payload = plan.model_dump(mode="json")
     validate_against_contract("floorplan", plan_payload)
     source_sha = sha256_file(upload)
-    spec = build_drawing_spec(drawing, rebased, filename=job.upload_filename, sha256=source_sha, file_format="DXF")
+    spec = build_drawing_spec(
+        drawing,
+        rebased,
+        filename=job.upload_filename,
+        sha256=source_sha,
+        file_format="DXF",
+        converted_from=job.upload_filename if working != upload else None,
+    )
     twin_payload = {**plan_payload, "drawing_spec": spec.as_dict()}
     validate_against_contract("floorplan", twin_payload)
     atomic_write_text(job_dir / FLOORPLAN_FILENAME, json.dumps(twin_payload, indent=2))
