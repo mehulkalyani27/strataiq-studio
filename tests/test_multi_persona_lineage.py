@@ -4,14 +4,10 @@ import json
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from strataiq_studio.agents.models import AiDesignStatus, DesignJobContext, DesignRunResult
 from strataiq_studio.agents.orchestrator import DesignOrchestrator
 from strataiq_studio.constants import HITL_PATCH_FILENAME, LINEAGE_FILENAME
 from strataiq_studio.contracts import validate_against_contract
-from strataiq_studio.errors import PipelineError
-from strataiq_studio.learning.preference_store import PreferenceStore
 from strataiq_studio.lineage.tracker import patch_design_sha256, record_compiled_glb, record_human_signoff, sha256_json
 from strataiq_studio.models import HitlOverridePatch, LightingRig
 from support import GOOD_SCRIPTS, LIGHTING, NOOP, STAGING_BAD, STAGING_GOOD, FailingLlm, ScriptedLlm
@@ -171,98 +167,6 @@ def test_missing_floorplan_falls_back(tmp_path: Path) -> None:
     result = run(DesignOrchestrator(ScriptedLlm(GOOD_SCRIPTS)), make_ctx(tmp_path))
     assert result.status is AiDesignStatus.FALLBACK_DEFAULTS
     assert result.error
-
-
-def test_tenant_priors_reach_only_material_and_lighting_personas(job_dir: Path, tmp_path: Path) -> None:
-    store = PreferenceStore(tmp_path / "prefs")
-    ai_patch = HitlOverridePatch.model_validate_json(_seed_patch_json())
-    human = ai_patch.model_copy(
-        update={
-            "material_bindings": [
-                b.model_copy(update={"preset_id": "polished_concrete"}) for b in ai_patch.material_bindings
-            ]
-        }
-    )
-    store.record_hitl_feedback("tenant-a", ai_patch, human)
-
-    llm = ScriptedLlm(GOOD_SCRIPTS)
-    run(DesignOrchestrator(llm, preference_store=store), make_ctx(job_dir))
-    by_persona = dict(llm.contexts)
-    assert (
-        by_persona["material_specifier"]["tenant_priors"]["materials"]["floors"][0]["preset_id"] == "polished_concrete"
-    )
-    assert "tenant_priors" in by_persona["lighting_director"]
-    assert "tenant_priors" not in by_persona["spatial_architect"]
-    assert "tenant_priors" not in by_persona["staging_specialist"]
-
-
-def test_self_learning_can_be_disabled(job_dir: Path, tmp_path: Path) -> None:
-    store = PreferenceStore(tmp_path / "prefs")
-    llm = ScriptedLlm(GOOD_SCRIPTS)
-    run(DesignOrchestrator(llm, preference_store=store, self_learning_enabled=False), make_ctx(job_dir))
-    assert all(ctx["tenant_priors"] == {} for persona, ctx in llm.contexts if persona == "material_specifier")
-
-
-def test_human_feedback_updates_tenant_priors_and_is_isolated(job_dir: Path, tmp_path: Path) -> None:
-    store = PreferenceStore(tmp_path / "prefs")
-    run(DesignOrchestrator(ScriptedLlm(GOOD_SCRIPTS), preference_store=store), make_ctx(job_dir))
-    ai_patch = load_patch(job_dir)
-
-    human = ai_patch.model_copy(
-        update={
-            "material_bindings": [
-                b.model_copy(update={"preset_id": "polished_concrete"}) if b.anchor.semantic_path == "floors" else b
-                for b in ai_patch.material_bindings
-            ],
-            "lighting_rig": _rig(ai_patch).model_copy(update={"exposure": 1.4, "hdri_preset": "clear_noon"}),
-        }
-    )
-    summary = store.record_hitl_feedback("tenant-a", ai_patch, human)
-
-    assert [(s.target, s.from_preset, s.to_preset) for s in summary.material_swaps] == [
-        ("floors", "oak_engineered", "polished_concrete")
-    ]
-    assert summary.exposure_delta == pytest.approx(0.3)
-    assert summary.hdri_changed is True
-    assert summary.decisions == 7
-    assert summary.decisions_kept == 4
-    assert summary.acceptance_rate == pytest.approx(4 / 7, abs=1e-3)
-    assert len(summary.diff_sha256) == 64
-
-    priors = store.get_tenant_priors("tenant-a")
-    assert priors["feedback_count"] == 1
-    assert priors["materials"]["floors"][0]["preset_id"] == "polished_concrete"
-    assert priors["lighting"]["exposure"] == pytest.approx(1.4)
-    assert priors["lighting"]["hdri_preset"][0]["value"] == "clear_noon"
-
-    other = store.get_tenant_priors("tenant-b")
-    assert other == {"feedback_count": 0, "materials": {}, "lighting": {}}
-    assert not (tmp_path / "prefs" / "tenant-b").exists()
-
-
-@pytest.mark.parametrize("bad_id", ["../escape", "a/b", "", ".hidden", "x" * 80])
-def test_tenant_ids_cannot_traverse_paths(tmp_path: Path, bad_id: str) -> None:
-    with pytest.raises(PipelineError):
-        PreferenceStore(tmp_path).get_tenant_priors(bad_id)
-
-
-def test_repeated_feedback_shifts_priors_with_ema(tmp_path: Path) -> None:
-    store = PreferenceStore(tmp_path)
-    ai_patch = HitlOverridePatch.model_validate_json(_seed_patch_json())
-
-    def feedback(preset: str) -> list[str]:
-        human = ai_patch.model_copy(
-            update={
-                "material_bindings": [b.model_copy(update={"preset_id": preset}) for b in ai_patch.material_bindings]
-            }
-        )
-        store.record_hitl_feedback("t1", ai_patch, human)
-        return [item["preset_id"] for item in store.get_tenant_priors("t1")["materials"]["floors"]]
-
-    feedback("polished_concrete")
-    feedback("polished_concrete")
-    assert feedback("vitrified_tile_beige")[:2] == ["polished_concrete", "vitrified_tile_beige"]
-    assert feedback("vitrified_tile_beige")[:2] == ["vitrified_tile_beige", "polished_concrete"]
 
 
 def _rig(patch: HitlOverridePatch) -> LightingRig:

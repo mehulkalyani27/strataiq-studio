@@ -43,6 +43,8 @@ class AgentStepRecord(BaseModel):
     duration_ms: int
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    recalled_episode_ids: list[str] = Field(default_factory=list)
+    procedural_rule_ids: list[str] = Field(default_factory=list)
 
 
 class CriticReport(BaseModel):

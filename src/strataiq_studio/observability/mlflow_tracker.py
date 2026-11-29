@@ -24,7 +24,7 @@ class RunTracker(Protocol):
 
     def finish_run(self, run_id: str | None, metrics: dict[str, float], artifacts: list[Path]) -> None: ...
 
-    def log_human_acceptance(self, run_id: str, rate: float) -> None: ...
+    def log_human_feedback(self, run_id: str, metrics: dict[str, float]) -> None: ...
 
 
 class MlflowRunTracker:
@@ -140,9 +140,9 @@ class MlflowRunTracker:
 
         self._guarded("finish_run", {"run_id": run_id, "metrics": metrics}, action)
 
-    def log_human_acceptance(self, run_id: str, rate: float) -> None:
-        self._guarded(
-            "human_acceptance",
-            {"run_id": run_id, "human_acceptance_rate": rate},
-            lambda client: client.log_metric(run_id, "human_acceptance_rate", rate),
-        )
+    def log_human_feedback(self, run_id: str, metrics: dict[str, float]) -> None:
+        def action(client: Any) -> None:  # noqa: ANN401
+            for name, value in metrics.items():
+                client.log_metric(run_id, name, value)
+
+        self._guarded("human_feedback", {"run_id": run_id, "metrics": metrics}, action)

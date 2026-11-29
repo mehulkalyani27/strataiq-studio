@@ -29,7 +29,6 @@ from strataiq_studio.constants import (
     MAX_REFINEMENT_PASSES,
 )
 from strataiq_studio.contracts import validate_against_contract
-from strataiq_studio.learning.preference_store import PreferenceStore
 from strataiq_studio.lineage.tracker import (
     LineageGraphBuilder,
     patch_design_sha256,
@@ -37,7 +36,10 @@ from strataiq_studio.lineage.tracker import (
     write_lineage,
 )
 from strataiq_studio.llm.base import LlmRuntimeProvider
-from strataiq_studio.models import AiDesignAudit, FloorPlan, PersonaAuditSummary
+from strataiq_studio.memory.engine import MemoryEngine, MemoryRecall
+from strataiq_studio.memory.models import ArchitecturalSignature, EpisodeRecord
+from strataiq_studio.memory.signature import extract_signature
+from strataiq_studio.models import AiDesignAudit, FloorPlan, HitlOverridePatch, PersonaAuditSummary
 from strataiq_studio.observability.mlflow_tracker import RunTracker
 
 logger = logging.getLogger(__name__)
@@ -56,7 +58,7 @@ class RunState:
     llm: LlmRuntimeProvider
     sandbox: CodeModeSandbox
     tracker: RunTracker | None
-    priors: dict[str, Any]
+    recall: MemoryRecall
     scene_summary: dict[str, Any]
     parent_run_id: str | None = None
     steps: list[AgentStepRecord] = field(default_factory=list)
@@ -109,8 +111,7 @@ def _build_context(
             {"asset_id": a.asset_id, "width_m": a.width_m, "depth_m": a.depth_m, "room_types": sorted(a.room_types)}
             for a in catalog.list_assets()
         ]
-    if persona.uses_tenant_priors:
-        context["tenant_priors"] = state.priors
+    context.update(MemoryEngine.persona_context(persona.persona_id, state.recall))
     if feedback:
         context["critic_feedback"] = feedback
     if previous_rejections or previous_error:
@@ -189,6 +190,8 @@ def _record_step(  # noqa: PLR0913, PLR0917
         duration_ms=int((time.monotonic() - started) * 1000),
         prompt_tokens=tokens[0],
         completion_tokens=tokens[1],
+        recalled_episode_ids=state.recall.episode_ids,
+        procedural_rule_ids=[r.rule_id for r in state.recall.rules_by_persona.get(persona.persona_id, [])],
     )
     state.steps.append(record)
 
@@ -290,14 +293,14 @@ class DesignOrchestrator:
         llm: LlmRuntimeProvider,
         sandbox: CodeModeSandbox | None = None,
         tracker: RunTracker | None = None,
-        preference_store: PreferenceStore | None = None,
+        memory: MemoryEngine | None = None,
         *,
         self_learning_enabled: bool = True,
     ) -> None:
         self._llm = llm
         self._sandbox = sandbox or CodeModeSandbox()
         self._tracker = tracker
-        self._store = preference_store
+        self._memory = memory
         self._self_learning_enabled = self_learning_enabled
 
     async def run(self, ctx: DesignJobContext) -> DesignRunResult:
@@ -315,11 +318,16 @@ class DesignOrchestrator:
         validate_against_contract("floorplan", raw_floorplan)
         floorplan = FloorPlan.model_validate(raw_floorplan)
         sdk = StrataSceneSDK(floorplan)
-        priors = self._store.get_tenant_priors(ctx.tenant_id) if self._store and self._self_learning_enabled else {}
+        signature = extract_signature(floorplan)
+        recall = (
+            self._memory.recall(ctx.tenant_id, signature)
+            if self._memory and self._self_learning_enabled
+            else MemoryRecall()
+        )
         run_id, experiment_id = self._start_tracking(ctx)
         state = RunState(
             ctx=ctx, floorplan=floorplan, sdk=sdk, llm=self._llm, sandbox=self._sandbox, tracker=self._tracker,
-            priors=priors, scene_summary=sdk.get_scene_summary(), parent_run_id=run_id,
+            recall=recall, scene_summary=sdk.get_scene_summary(), parent_run_id=run_id,
         )  # fmt: skip
         await _build_graph().run(persona_defs.PERSONAS[0].persona_id, state)
         critic = state.critic
@@ -334,6 +342,7 @@ class DesignOrchestrator:
                 self._tracker.log_persona(run_id, step, score)
 
         lineage = LineageGraphBuilder(ctx.job_id, ctx.tenant_id, ctx.project_id)
+        lineage.set_memory(recall.episode_ids, recall.rule_ids)
         lineage.set_inputs(ctx.source_drawing_sha256, sha256_json(raw_floorplan), sha256_json(ctx.policy_snapshot))
         for step in state.steps:
             lineage.add_step(step)
@@ -369,6 +378,7 @@ class DesignOrchestrator:
         patch_path = write_patch(ctx.job_dir, final_patch)
         write_lineage(ctx.job_dir, document)
         scripts_dir = self._write_scripts(ctx, state.steps)
+        self._record_episode(ctx, signature, final_patch, critic, state, document)
         self._finish_tracking(
             run_id, state, critic, total_rejections, [patch_path, ctx.job_dir / LINEAGE_FILENAME, scripts_dir]
         )
@@ -383,6 +393,35 @@ class DesignOrchestrator:
             lineage_id=document["lineage_id"],
             lineage_sha256=document["lineage_sha256"],
             mlflow_run_id=run_id,
+        )
+
+    def _record_episode(  # noqa: PLR0913, PLR0917
+        self,
+        ctx: DesignJobContext,
+        signature: ArchitecturalSignature,
+        patch: HitlOverridePatch,
+        critic: CriticReport,
+        state: RunState,
+        lineage: dict[str, Any],
+    ) -> None:
+        if not (self._memory and self._self_learning_enabled):
+            return
+        audit = patch.ai_design_audit
+        self._memory.record_run(
+            EpisodeRecord(
+                episode_id="ep_" + lineage["lineage_sha256"][:16],
+                tenant_id=ctx.tenant_id,
+                project_id=ctx.project_id,
+                job_id=ctx.job_id,
+                architectural_signature=signature,
+                ai_patch_snapshot=patch,
+                critic_score=critic.overall,
+                guardrail_rejections=[r.model_dump(mode="json") for r in state.sdk.rejections],
+                lineage_id=lineage["lineage_id"],
+                mlflow_run_id=audit.mlflow_run_id if audit else None,
+                recalled_episode_ids=state.recall.episode_ids,
+                applied_procedural_rule_ids=state.recall.rule_ids,
+            )
         )
 
     def _start_tracking(self, ctx: DesignJobContext) -> tuple[str | None, str | None]:
@@ -410,6 +449,8 @@ class DesignOrchestrator:
                 "total_agent_duration_ms": float(sum(step.duration_ms for step in state.steps)),
                 "critic_final_score": critic.overall,
                 "guardrail_rejection_rate": total_rejections / max(1, mutating_calls),
+                "episodic_priors_count": float(len(state.recall.episodes)),
+                "procedural_rules_count": float(state.recall.rule_count),
             },
             artifacts,
         )

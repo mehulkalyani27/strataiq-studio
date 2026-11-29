@@ -43,6 +43,8 @@ class LineageGraphBuilder:
         self._project_id = project_id
         self._inputs: dict[str, str] = {}
         self._steps: list[dict[str, Any]] = []
+        self._recalled_episode_ids: list[str] = []
+        self._applied_rule_ids: list[str] = []
 
     def set_inputs(
         self, source_drawing_sha256: str, canonical_floorplan_sha256: str, policy_snapshot_sha256: str
@@ -52,6 +54,10 @@ class LineageGraphBuilder:
             "canonical_floorplan_sha256": canonical_floorplan_sha256,
             "policy_snapshot_sha256": policy_snapshot_sha256,
         }
+
+    def set_memory(self, recalled_episode_ids: list[str], applied_procedural_rule_ids: list[str]) -> None:
+        self._recalled_episode_ids = sorted(recalled_episode_ids)
+        self._applied_rule_ids = sorted(applied_procedural_rule_ids)
 
     def add_step(self, record: AgentStepRecord) -> None:
         self._steps.append(
@@ -65,6 +71,7 @@ class LineageGraphBuilder:
                 "code_script_text": record.code_script_text,
                 "sdk_calls_count": record.sdk_calls_count,
                 "guardrail_rejections": [item.model_dump(mode="json") for item in record.guardrail_rejections],
+                "procedural_rule_ids": record.procedural_rule_ids,
                 "duration_ms": record.duration_ms,
             }
         )
@@ -77,6 +84,8 @@ class LineageGraphBuilder:
             "tenant_id": self._tenant_id,
             "project_id": self._project_id,
             "inputs": self._inputs,
+            "recalled_episode_ids": self._recalled_episode_ids,
+            "applied_procedural_rule_ids": self._applied_rule_ids,
             "agent_steps": stable_steps,
             "outputs": {"hitl_override_patch_sha256": hitl_override_patch_sha256},
         }

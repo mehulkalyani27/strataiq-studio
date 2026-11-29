@@ -36,3 +36,7 @@ class SandboxViolationError(PipelineError):
 
 class SandboxLimitError(BaseException):  # noqa: N818
     """Raised from the trace hook; deliberately not an Exception so scripts cannot swallow it."""
+
+
+class StoragePathError(PipelineError):
+    code = "STORAGE_PATH_REJECTED"

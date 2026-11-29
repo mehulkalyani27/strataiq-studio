@@ -7,9 +7,9 @@ from strataiq_studio.agents.models import AiDesignStatus, DesignJobContext, Desi
 from strataiq_studio.agents.orchestrator import DesignOrchestrator
 from strataiq_studio.config import Settings
 from strataiq_studio.constants import FEEDBACK_QUEUE_NAME
-from strataiq_studio.learning.feedback import HitlFeedbackMessage, process_feedback
-from strataiq_studio.learning.preference_store import PreferenceStore
 from strataiq_studio.llm.factory import get_llm_provider
+from strataiq_studio.memory.enrichment import enrich_active_rules
+from strataiq_studio.memory.feedback import HitlFeedbackMessage, memory_engine_for, process_feedback
 from strataiq_studio.models import PipelineStage
 from strataiq_studio.observability.mlflow_tracker import MlflowRunTracker
 
@@ -35,7 +35,7 @@ async def run_design_step(ctx: DesignJobContext, settings: Settings) -> DesignRu
         orchestrator = DesignOrchestrator(
             llm,
             tracker=MlflowRunTracker(settings.mlflow_tracking_uri, settings.mlflow_experiment_name, ctx.job_dir),
-            preference_store=PreferenceStore(settings.preference_store_dir),
+            memory=memory_engine_for(settings),
             self_learning_enabled=settings.self_learning_enabled,
         )
         return await orchestrator.run(ctx)
@@ -51,13 +51,25 @@ BLOCKING_POP_TIMEOUT_SECS = 5
 SOCKET_TIMEOUT_MARGIN_SECS = 5
 
 
-def handle_feedback_payload(payload: str, settings: Settings) -> None:
+async def handle_feedback_payload(payload: str, settings: Settings) -> None:
     try:
-        summary = process_feedback(HitlFeedbackMessage.model_validate_json(payload), settings)
+        message = HitlFeedbackMessage.model_validate_json(payload)
+        outcome = process_feedback(message, settings)
     except ValueError as error:
         logger.warning("discarding invalid HITL feedback message: %s", error)
         return
-    logger.info("recorded HITL feedback: %s", summary.model_dump_json() if summary else "self-learning disabled")
+    if outcome is None:
+        logger.info("self-learning disabled; feedback ignored")
+        return
+    report = outcome.distillation
+    logger.info(
+        "recorded HITL feedback: episode=%s acceptance=%.2f rules created=%d updated=%d deactivated=%d",
+        outcome.episode_id, outcome.acceptance_rate, len(report.created), len(report.updated), len(report.deactivated),
+    )  # fmt: skip
+    if settings.memory_llm_enrichment:
+        llm = get_llm_provider(settings)
+        if llm is not None:
+            await enrich_active_rules(memory_engine_for(settings).procedural, message.tenant_id, llm)
 
 
 async def consume_jobs(settings: Settings) -> None:
@@ -75,7 +87,7 @@ async def consume_jobs(settings: Settings) -> None:
                 continue
             queue, payload = item
             if str(queue) == FEEDBACK_QUEUE_NAME:
-                handle_feedback_payload(str(payload), settings)
+                await handle_feedback_payload(str(payload), settings)
                 continue
             try:
                 await process_job(str(payload), settings)

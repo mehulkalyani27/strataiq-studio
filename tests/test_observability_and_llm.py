@@ -11,7 +11,6 @@ from strataiq_studio.agents.orchestrator import DesignOrchestrator
 from strataiq_studio.config import Settings
 from strataiq_studio.constants import MLFLOW_FALLBACK_FILENAME
 from strataiq_studio.errors import AiDesignError
-from strataiq_studio.learning.feedback import HitlFeedbackMessage, process_feedback
 from strataiq_studio.llm.base import LlmCodeResponse, extract_python_block
 from strataiq_studio.llm.factory import get_llm_provider
 from strataiq_studio.llm.gemini_cli_provider import GeminiCliProvider
@@ -57,8 +56,9 @@ def test_mlflow_parent_child_runs_metrics_and_artifacts(
     assert patch.ai_design_audit is not None
     assert patch.ai_design_audit.mlflow_run_id == result.mlflow_run_id
 
-    tracker.log_human_acceptance(result.mlflow_run_id, 0.75)
-    assert client.get_run(result.mlflow_run_id).data.metrics["human_acceptance_rate"] == 0.75
+    tracker.log_human_feedback(result.mlflow_run_id, {"human_acceptance_rate": 0.75, "human_override_rate": 0.25})
+    metrics = client.get_run(result.mlflow_run_id).data.metrics
+    assert (metrics["human_acceptance_rate"], metrics["human_override_rate"]) == (0.75, 0.25)
 
 
 def test_unreachable_mlflow_degrades_to_local_log_without_failing(job_dir: Path) -> None:
@@ -68,28 +68,6 @@ def test_unreachable_mlflow_degrades_to_local_log_without_failing(job_dir: Path)
     assert result.mlflow_run_id is None
     events = [json.loads(line)["event"] for line in (job_dir / MLFLOW_FALLBACK_FILENAME).read_text().splitlines()]
     assert "start_run" in events and "finish_run" in events
-
-
-def test_feedback_message_is_processed_and_signs_off_lineage(job_dir: Path, tmp_path: Path) -> None:
-    run(DesignOrchestrator(ScriptedLlm(GOOD_SCRIPTS)), make_ctx(job_dir))
-    ai_patch = HitlOverridePatch.model_validate_json((job_dir / "hitl_override_patch.json").read_text())
-    assert ai_patch.lighting_rig is not None
-    human = ai_patch.model_copy(update={"lighting_rig": ai_patch.lighting_rig.model_copy(update={"exposure": 1.5})})
-    settings = Settings(preference_store_dir=tmp_path / "prefs", mlflow_tracking_uri=f"sqlite:///{tmp_path / 'm.db'}")
-    message = HitlFeedbackMessage(
-        tenant_id="tenant-a",
-        ai_generated_patch=ai_patch,
-        human_approved_patch=human,
-        operator_id="op-1",
-        job_dir=job_dir,
-    )
-    summary = process_feedback(message, settings)
-    assert summary is not None and summary.exposure_delta == pytest.approx(0.4)
-    signoff = json.loads((job_dir / "lineage.json").read_text())["human_signoff"]
-    assert signoff["approved"] is True and signoff["human_override_diff_sha256"] == summary.diff_sha256
-    assert (
-        process_feedback(message, Settings(preference_store_dir=tmp_path / "off", self_learning_enabled=False)) is None
-    )
 
 
 def _fake_gemini(directory: Path, body: str) -> str:

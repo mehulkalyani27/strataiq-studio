@@ -7,9 +7,10 @@ from pathlib import Path
 
 from strataiq_studio.agents.models import DesignJobContext
 from strataiq_studio.config import Settings
-from strataiq_studio.learning.feedback import HitlFeedbackMessage, process_feedback
 from strataiq_studio.lineage.tracker import sha256_file
 from strataiq_studio.logging_setup import configure_logging
+from strataiq_studio.memory.feedback import HitlFeedbackMessage, process_feedback
+from strataiq_studio.storage.local_store import LocalArtifactStore
 from strataiq_studio.worker import consume_jobs, run_design_step
 
 
@@ -26,12 +27,16 @@ def build_parser() -> argparse.ArgumentParser:
     ai_design.add_argument("--project-id", default="local-project")
     ai_design.add_argument("--job-id", default=None)
     ai_design.add_argument("--source-file", type=Path, default=None)
+    ai_design.add_argument("--bundle-version", default=None, help="Publish outputs to the project bundle dir")
     feedback = subcommands.add_parser("record-feedback", help="Record a human edit of an AI-generated patch")
     feedback.add_argument("--tenant-id", required=True)
     feedback.add_argument("--ai-patch", type=Path, required=True)
     feedback.add_argument("--human-patch", type=Path, required=True)
     feedback.add_argument("--operator-id", default=None)
     feedback.add_argument("--job-dir", type=Path, default=None)
+    feedback.add_argument("--project-id", default=None)
+    feedback.add_argument("--bundle-version", default=None)
+    feedback.add_argument("--rejected", action="store_true", help="Operator did not approve the design")
     return parser
 
 
@@ -61,6 +66,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             },
         )
         result = asyncio.run(run_design_step(ctx, settings))
+        if result and args.bundle_version:
+            LocalArtifactStore(settings.local_storage_root).publish_design_outputs(
+                args.tenant_id, args.project_id, args.bundle_version, args.job_dir
+            )
         sys.stdout.write(f"{result.model_dump_json(exclude={'steps', 'patch'}) if result else 'AI design disabled'}\n")
         return 0
     if args.command == "record-feedback":
@@ -70,9 +79,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             human_approved_patch=json.loads(args.human_patch.read_text(encoding="utf-8")),
             operator_id=args.operator_id,
             job_dir=args.job_dir,
+            project_id=args.project_id,
+            bundle_version=args.bundle_version,
+            approved=not args.rejected,
         )
-        summary = process_feedback(message, Settings())
-        sys.stdout.write(f"{summary.model_dump_json() if summary else 'self-learning disabled'}\n")
+        outcome = process_feedback(message, Settings())
+        sys.stdout.write(f"{outcome.feedback.model_dump_json() if outcome else 'self-learning disabled'}\n")
         return 0
     parser.print_help()
     return 0
