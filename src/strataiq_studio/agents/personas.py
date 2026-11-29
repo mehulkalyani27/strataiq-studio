@@ -86,7 +86,9 @@ PERSONAS: Final[tuple[PersonaSpec, ...]] = (
         "Architectural Lighting Director",
         frozenset({"get_scene_summary", "set_lighting", "set_ambient_mood"}),
         "Also call sdk.set_ambient_mood once to match the rig (WARM for low kelvin, COOL for high, GOLDEN_HOUR for "
-        "low sun). Set one lighting rig tuned for Cycles global-illumination baking with sdk.set_lighting. "
+        "low sun). Set one lighting rig with sdk.set_lighting; it is rendered in real time: the sun elevation and "
+        "azimuth cast soft shadows through the window openings, room_light_kelvin colours the room lights, exposure "
+        "sets tone mapping and hdri_preset sets the sky and fill light. "
         "Valid hdri_preset: studio_soft, overcast_day, golden_hour, clear_noon. Ranges: sun_elevation_deg 0-90, "
         "sun_azimuth_deg 0-360, room_light_kelvin 1800-12000, exposure 0.1-4. "
         "Follow PROCEDURAL_PLAYBOOK_RULES when present.",

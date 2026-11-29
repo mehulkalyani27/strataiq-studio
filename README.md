@@ -1,6 +1,6 @@
 # strataiq-studio
 
-Python 3.12 worker: DXF/DWG ingestion, Code Mode multi-persona design, Blender Cycles baking and walkable WebView export.
+Python 3.12 worker: DXF/DWG ingestion, Code Mode multi-persona design, real-time-lit walkable WebView export.
 
 ## Run
 
@@ -12,7 +12,7 @@ pytest
 ruff check . && mypy
 ```
 
-The Dockerfile bundles Blender 4.2 (headless), Node 22 with `@gltf-transform/cli`, and KTX-Software.
+The Dockerfile is a plain Python image: lighting is real-time, so there is no Blender, Node or texture tooling to install.
 
 `contracts/` holds the JSON schemas shared with the backend and frontend. All pipeline stages are stubs that raise `NotImplementedError`.
 
@@ -29,7 +29,7 @@ Five personas design the scene by writing short Python scripts against one typed
 |---|---|---|
 | `spatial_architect` | `set_camera_tour` | spawn + tour waypoints |
 | `material_specifier` | `list_materials`, `assign_material` | floors, facade, ceilings (uses tenant priors) |
-| `lighting_director` | `set_lighting` | baking-ready lighting rig (uses tenant priors) |
+| `lighting_director` | `set_lighting` | real-time lighting rig: sun, shadows, room lights, sky (uses tenant priors) |
 | `staging_specialist` | `list_staging_assets`, `place_asset` | furniture; retries once after a guardrail rejection |
 | `design_critic` | none (deterministic) | 0.0-1.0 score; at most 1 targeted refinement of the weakest persona |
 
@@ -63,18 +63,18 @@ Limits: the sandbox is in-process (AST whitelist, trace-based timeout and instru
 
 ## Floor templates (tower ingest)
 
-The worker also consumes `FLOOR_TEMPLATE_INGEST` JSON jobs from the backend: `tower/ingest.py` reads the upload from the store, parses it, places it in a datum-centred frame, aligns it to the tower's reference template, pre-flights the drawing, runs the personas (a disabled or failing provider fails the job), bakes the model with Blender, and writes `bundles/tpl_<id>/{template_manifest.json,floorplan.json,hitl_override_patch.json,lineage.json}`. It then calls the backend (`BACKEND_API_URL`, `INTERNAL_API_TOKEN`); a failure is reported as `FAILED` with the reason.
+The worker also consumes `FLOOR_TEMPLATE_INGEST` JSON jobs from the backend: `tower/ingest.py` reads the upload from the store, parses it, places it in a datum-centred frame, aligns it to the tower's reference template, pre-flights the drawing, runs the personas (a disabled or failing provider fails the job), resolves the lighting, and writes `bundles/tpl_<id>/{template_manifest.json,floorplan.json,hitl_override_patch.json,lineage.json,scene.glb,walkable_showcase.html,...}`. It then calls the backend (`BACKEND_API_URL`, `INTERNAL_API_TOKEN`); a failure is reported as `FAILED` with the reason.
 
 - **DXF conventions** (`ingestion/dxf_parser.py`): layers are recognised by name: `wall`, `room`/`space`/`area`, `unit`/`flat`/`apt`, `door`/`glaz`/`wind` (blocks named door/window also count). Without wall layers, unclassified lines are used. Room names come from text inside the polygon; core rooms (lift, stair, core, shaft) define the datum. Doorways are cut into the walls so floors are walkable.
 - **Scale**: `$INSUNITS`, else inferred from the drawing extents; an ambiguous result sets `needs_confirmation`, and `overall_length_m` fixes it.
 - **Sample drawings**: `python scripts/generate_sample_dxf.py out.dxf --variant typical|penthouse --units m|mm --origin X Y`.
-- **Loud failures**: there are no fallbacks. A drawing without walls, closed room boundaries, a unit outline or a door is rejected at pre-flight with the exact missing layers. A missing or failing `claude` CLI (exit code, reason and stderr are reported), a persona without a valid script, an unreachable `MLFLOW_TRACKING_URI`, or a missing Blender all raise `PipelineExecutionError`, and the job is reported `FAILED` with that text (shown in the portal).
+- **Loud failures**: there are no fallbacks. A drawing without walls, closed room boundaries, a unit outline or a door is rejected at pre-flight with the exact missing layers. A missing or failing `claude` CLI (exit code, reason and stderr are reported), a persona without a valid script, or an unreachable `MLFLOW_TRACKING_URI` all raise `PipelineExecutionError`, and the job is reported `FAILED` with that text (shown in the portal).
 - **Limits**: `.dwg` must be exported to DXF; IFC/FBX and `FULL_BUILDING_3D` are not implemented; only translation alignment is supported.
 - **Tower style**: `tower/style.py` keeps `style_profile.json` per tower (adopted from the first template, refreshed only from a human-approved patch of that same template) and forces the sun to match it.
 
 ## Drawing to walkable showcase
 
 - **Stage 1** `ingestion/dwg_dxf_to_markdown.py` (`strataiq-studio drawing-to-spec plan.dxf`): `drawing_spec.md` + `floorplan.json` with no AI. `.dwg` needs the ODA File Converter (`ODA_FILE_CONVERTER`, `PATH` or the macOS app folder); otherwise upload a `.dxf`.
-- **Stage 2** `geometry/` + `code_mode/sdk.py`: the personas also get `get_drawing`, `configure_geometry`, `set_viewer_experience` (spatial architect) and `set_ambient_mood` (lighting director), all range- and reference-checked (`geometry/viewer_config.py`: plain text only, real room and unit ids). `geometry/compiler.py` extrudes walls around the measured door and window openings, floor and ceiling slabs, unit pick shells and staged furniture into an unlit PBR `scene.glb`. `geometry/blender_bake.py` runs a fixed headless Cycles bake into vertex colours and is required (`BLENDER_BIN`, `PATH` or the macOS app); a missing binary, a crash or a result without baked colours fails the job. The Blender script has not been run against a real Blender install in this repo's tests, which use a stand-in binary.
+- **Stage 2** `geometry/` + `code_mode/sdk.py`: the personas also get `get_drawing`, `configure_geometry`, `set_viewer_experience` (spatial architect) and `set_ambient_mood` (lighting director), all range- and reference-checked (`geometry/viewer_config.py`: plain text only, real room and unit ids). `geometry/compiler.py` extrudes walls around the measured door and window openings, floor and ceiling slabs, unit pick shells and staged furniture into an unlit PBR `scene.glb`. The GLB carries per-face normals and PBR materials and no baked lighting. `geometry/lighting.py` resolves the design rig and mood into a `LightingSpec` (sun direction, colour and intensity from elevation and azimuth; sky, hemisphere and environment per HDRI preset and mood; up to eight room lights sized by room area and coloured by `room_light_kelvin`; a shadow volume fitted to the model; AO settings). It is the single source of truth: it is written into `template_manifest.json` and the standalone HTML, and `tests/fixtures/lighting_vectors.json` is a shared contract that the frontend's `npm run check:lighting` verifies its mirrored formula against.
 - **Stage 3** `webview/exporter.py` embeds `webview/runtime.bundle.js`, the model and the config into `walkable_showcase.html`. The runtime source is `webview_runtime/` (`cd webview_runtime && npm install && npm run build` regenerates the committed bundle).
-- A floor ingest writes `drawing_spec.md`, `floorplan.json`, `scene_plan.json`, `scene.glb` and `walkable_showcase.html` into the template bundle; the manifest `assets` gain `scene_glb`, `walkable_html`, `drawing_spec_md` and `bake.status` is `CYCLES`.
+- A floor ingest writes `drawing_spec.md`, `floorplan.json`, `scene_plan.json`, `scene.glb` and `walkable_showcase.html` into the template bundle; the manifest `assets` gain `scene_glb`, `walkable_html`, `drawing_spec_md` and `bake.status` is `REALTIME`. `webview_runtime/src/lighting.js` applies the spec: ACES tone mapping, a PCF soft shadow map, a `RoomEnvironment` reflection map, hemisphere fill, the sun, room lights and a GTAO ambient-occlusion pass. AO switches itself off, with a visible note, on software rendering, touch devices or a sustained low frame rate; `?ao=on` / `?ao=off` override it.

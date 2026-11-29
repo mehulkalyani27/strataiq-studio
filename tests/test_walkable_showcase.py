@@ -1,8 +1,6 @@
 import io
 import json
 import re
-import stat
-import sys
 from pathlib import Path
 from typing import cast
 
@@ -12,9 +10,8 @@ import trimesh
 
 from strataiq_studio.code_mode.sandbox import CodeModeSandbox
 from strataiq_studio.code_mode.sdk import StrataSceneSDK
-from strataiq_studio.errors import PipelineExecutionError
-from strataiq_studio.geometry.blender_bake import bake_with_blender
 from strataiq_studio.geometry.compiler import CompiledScene, compile_scene
+from strataiq_studio.geometry.lighting import LightingSpec, resolve_lighting
 from strataiq_studio.geometry.plan import GeometryPlan
 from strataiq_studio.geometry.viewer_config import AmbientMood, ViewerExperienceConfig
 from strataiq_studio.ingestion.dwg_dxf_to_markdown import SpecArtifacts, convert_drawing_to_spec
@@ -68,6 +65,16 @@ def test_glb_is_valid_and_matches_the_drawing(artifacts: SpecArtifacts, scene: C
     assert low[1] == pytest.approx(-0.15, abs=1e-3) and high[1] == pytest.approx(2.82, abs=1e-3)
 
 
+def test_every_mesh_carries_unit_normals_for_lighting_and_ambient_occlusion(scene: CompiledScene) -> None:
+    loaded = load_scene(scene)
+    for name, geometry in loaded.geometry.items():
+        normals = np.asarray(geometry.vertex_normals)
+        assert normals.shape == geometry.vertices.shape, name
+        assert np.allclose(np.linalg.norm(normals, axis=1), 1.0, atol=1e-3), name
+    gltf = scene.glb
+    assert b'"NORMAL"' in gltf[: gltf.index(b"BIN")]
+
+
 def test_doors_are_cut_out_of_the_walls(artifacts: SpecArtifacts, scene: CompiledScene) -> None:
     door = next(o for o in artifacts.spec.openings if o.kind == "DOOR")
     loaded = load_scene(scene)
@@ -81,39 +88,15 @@ RIG = LightingRig(
 )
 
 
-def test_compiled_geometry_is_unlit_pbr_and_blender_bakes_it(scene: CompiledScene, fake_blender: Path) -> None:
+def lighting_for(artifacts: SpecArtifacts, scene: CompiledScene) -> LightingSpec:
+    return resolve_lighting(RIG, AmbientMood.WARM, artifacts.spec, (scene.bounds_min, scene.bounds_max), 2.7)
+
+
+def test_compiled_geometry_is_unlit_pbr_with_the_designed_materials(scene: CompiledScene) -> None:
     unbaked = load_scene(scene)
     wall = next(g for n, g in unbaked.geometry.items() if n.startswith("wall_"))
     assert wall.visual.kind == "texture"
-    baked = bake_with_blender(scene.glb, RIG)
-    loaded = cast(trimesh.Scene, trimesh.load(io.BytesIO(baked), file_type="glb"))
-    floor = next(g for n, g in loaded.geometry.items() if n.startswith("floor_"))
-    assert floor.visual.kind == "vertex"
-
-
-def test_missing_or_failing_blender_is_a_loud_failure(
-    scene: CompiledScene, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("BLENDER_BIN", str(tmp_path / "absent"))
-    monkeypatch.setattr("strataiq_studio.geometry.blender_bake.BLENDER_MACOS_PATH", str(tmp_path / "absent-app"))
-    monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(PipelineExecutionError, match="headless Blender was not found"):
-        bake_with_blender(scene.glb, RIG)
-    failing = tmp_path / "failing_blender.py"
-    failing.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write('bpy exploded')\nsys.exit(3)\n")
-    failing.chmod(failing.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("BLENDER_BIN", str(failing))
-    with pytest.raises(PipelineExecutionError, match="exit code 3") as raised:
-        bake_with_blender(scene.glb, RIG)
-    assert "bpy exploded" in str(raised.value)
-    silent = tmp_path / "silent_blender.py"
-    silent.write_text(
-        f"#!{sys.executable}\nimport sys, shutil\nshutil.copy(sys.argv[sys.argv.index('--')+1], sys.argv[sys.argv.index('--')+2])\n"
-    )
-    silent.chmod(silent.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("BLENDER_BIN", str(silent))
-    with pytest.raises(PipelineExecutionError, match="without baked vertex colours"):
-        bake_with_blender(scene.glb, RIG)
+    assert wall.visual.material.baseColorFactor is not None
 
 
 def test_staging_and_materials_reach_the_model(artifacts: SpecArtifacts) -> None:
@@ -182,7 +165,13 @@ def test_sdk_rejects_unknown_moods_and_bad_geometry(artifacts: SpecArtifacts) ->
 def test_html_is_self_contained_and_safe(tmp_path: Path, artifacts: SpecArtifacts, scene: CompiledScene) -> None:
     config = viewer_config(artifacts, AmbientMood.GOLDEN_HOUR)
     paths = export_walkable_showcase(
-        tmp_path, artifacts.spec, scene, config, HitlOverridePatch(), floors_for_range(1, 3)
+        tmp_path,
+        artifacts.spec,
+        scene,
+        config,
+        HitlOverridePatch(),
+        floors_for_range(1, 3),
+        lighting_for(artifacts, scene),
     )
     html = paths["walkable_html"].read_text(encoding="utf-8")
     assert not re.findall(r'(?:src|href)=["\']?https?://', html) and "<link" not in html
@@ -190,11 +179,14 @@ def test_html_is_self_contained_and_safe(tmp_path: Path, artifacts: SpecArtifact
     assert html.count("<script") == 2 and paths["scene_glb"].read_bytes() == scene.glb
     data = json.loads(re.search(r'id="strataiq-data">(.*?)</script>', html, re.S).group(1))  # type: ignore[union-attr]
     assert data["config"]["ambient_mood"] == "GOLDEN_HOUR" and len(data["floors"]) == 3 and data["tour"]
+    assert data["lighting"]["sun"]["intensity"] > 0 and data["lighting"]["shadow"]["map_size"] == 2048
 
 
 def test_html_escapes_hostile_text(artifacts: SpecArtifacts, scene: CompiledScene) -> None:
     config = ViewerExperienceConfig.model_validate({"welcome": {"title": "Fine & dandy"}})
-    data = build_runtime_data(artifacts.spec, scene, config, HitlOverridePatch(), floors_for_range(1, 1))
+    data = build_runtime_data(
+        artifacts.spec, scene, config, HitlOverridePatch(), floors_for_range(1, 1), lighting_for(artifacts, scene)
+    )
     data["config"]["welcome"]["title"] = "</script><img src=x onerror=alert(1)>"
     html = render_html(data, "<b>x</b>")
     assert "</script><img" not in html and "<title>bxb</title>" in html

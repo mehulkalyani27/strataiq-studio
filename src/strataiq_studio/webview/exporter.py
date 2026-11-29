@@ -10,6 +10,7 @@ from typing import Any
 from shapely.geometry import Point, Polygon
 
 from strataiq_studio.geometry.compiler import CompiledScene
+from strataiq_studio.geometry.lighting import LightingSpec
 from strataiq_studio.geometry.viewer_config import ViewerExperienceConfig
 from strataiq_studio.ingestion.spec_models import DrawingSpec, SpecWall
 from strataiq_studio.models import HitlOverridePatch
@@ -39,6 +40,7 @@ button{font:inherit;cursor:pointer}
 #floors{position:fixed;right:14px;top:14px;display:flex;flex-direction:column;gap:6px;max-height:70vh;overflow-y:auto}
 #help{position:fixed;left:14px;top:14px;font-size:12px;padding:8px 12px;border-radius:999px;background:rgba(250,248,243,.9);border:1px solid #d6cfc0}
 #units{position:fixed;left:14px;top:56px;display:flex;gap:6px;flex-wrap:wrap;max-width:50vw}
+#quality{right:14px;bottom:64px;padding:6px 12px;font-size:11px;border-radius:999px;color:#5a6078}
 #note{left:50%;transform:translateX(-50%);bottom:64px;padding:10px 16px;font-size:14px;max-width:min(560px,90vw);text-align:center}
 #card{left:14px;bottom:64px;padding:14px 18px;max-width:min(320px,80vw);border-left:4px solid #9c7a3a}
 #card strong{display:block;font-size:16px}
@@ -55,6 +57,7 @@ BODY = """
 <div id="welcome" class="panel"></div>
 <div id="card" class="panel" hidden></div>
 <div id="note" class="panel" hidden></div>
+<p id="quality" class="panel" hidden></p>
 <nav id="tour" aria-label="Guided tour"></nav>
 """
 
@@ -178,6 +181,7 @@ def build_runtime_data(  # noqa: PLR0913, PLR0917
     config: ViewerExperienceConfig,
     patch: HitlOverridePatch,
     floors: list[FloorEntry],
+    lighting: LightingSpec,
     unit_codes: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     stops = tour_stops(spec, config)
@@ -194,6 +198,7 @@ def build_runtime_data(  # noqa: PLR0913, PLR0917
             },
         },
         "config": config.model_dump(mode="json"),
+        "lighting": lighting.model_dump(mode="json"),
         "tour": stops,
         "floors": [{"id": f.id, "label": f.label, "elevation_m": f.elevation_m} for f in floors],
         "unit_codes": unit_codes or {},
@@ -225,12 +230,15 @@ def export_walkable_showcase(  # noqa: PLR0913, PLR0917
     config: ViewerExperienceConfig,
     patch: HitlOverridePatch,
     floors: list[FloorEntry],
+    lighting: LightingSpec,
     unit_codes: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     glb_path = out_dir / SCENE_GLB_FILENAME
     atomic_write_bytes(glb_path, scene.glb)
     html_path = out_dir / WALKABLE_HTML_FILENAME
-    html = render_html(build_runtime_data(spec, scene, config, patch, floors, unit_codes), config.welcome.title)
+    html = render_html(
+        build_runtime_data(spec, scene, config, patch, floors, lighting, unit_codes), config.welcome.title
+    )
     atomic_write_text(html_path, html)
     return {"scene_glb": glb_path, "walkable_html": html_path}

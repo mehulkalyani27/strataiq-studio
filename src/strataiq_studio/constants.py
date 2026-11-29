@@ -2,11 +2,6 @@ from pathlib import Path
 from typing import Final
 
 CONTRACTS_DIR: Final[Path] = Path(__file__).resolve().parents[2] / "contracts"
-BLENDER_HEADLESS_ARGS: Final[tuple[str, ...]] = (
-    "--background",
-    "--factory-startup",
-    "--disable-autoexec",
-)
 API_INFERENCE_TIMEOUT_SECS: Final[int] = 10
 LOCAL_VLLM_COLD_START_TTL_SECS: Final[int] = 600
 FLOORPLAN_FILENAME: Final[str] = "floorplan.json"

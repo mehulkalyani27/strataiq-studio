@@ -45,6 +45,39 @@
       "title": "AlignmentResult",
       "type": "object"
     },
+    "AmbientMood": {
+      "enum": [
+        "NEUTRAL",
+        "WARM",
+        "COOL",
+        "GOLDEN_HOUR"
+      ],
+      "title": "AmbientMood",
+      "type": "string"
+    },
+    "AmbientOcclusion": {
+      "properties": {
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "intensity": {
+          "title": "Intensity",
+          "type": "number"
+        },
+        "radius": {
+          "title": "Radius",
+          "type": "number"
+        }
+      },
+      "required": [
+        "enabled",
+        "radius",
+        "intensity"
+      ],
+      "title": "AmbientOcclusion",
+      "type": "object"
+    },
     "BakeState": {
       "properties": {
         "ceiling_height_m": {
@@ -82,6 +115,99 @@
         "max"
       ],
       "title": "Bounds",
+      "type": "object"
+    },
+    "InteriorLight": {
+      "properties": {
+        "color": {
+          "title": "Color",
+          "type": "string"
+        },
+        "distance": {
+          "title": "Distance",
+          "type": "number"
+        },
+        "intensity": {
+          "title": "Intensity",
+          "type": "number"
+        },
+        "position": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Position",
+          "type": "array"
+        }
+      },
+      "required": [
+        "position",
+        "color",
+        "intensity",
+        "distance"
+      ],
+      "title": "InteriorLight",
+      "type": "object"
+    },
+    "LightingSpec": {
+      "additionalProperties": false,
+      "description": "Concrete, renderer-ready lighting derived from the design rig; every viewer applies these numbers as given.",
+      "properties": {
+        "ao": {
+          "$ref": "#/$defs/AmbientOcclusion"
+        },
+        "exposure": {
+          "title": "Exposure",
+          "type": "number"
+        },
+        "interior_lights": {
+          "items": {
+            "$ref": "#/$defs/InteriorLight"
+          },
+          "title": "Interior Lights",
+          "type": "array"
+        },
+        "mood": {
+          "$ref": "#/$defs/AmbientMood"
+        },
+        "rig": {
+          "$ref": "#/$defs/RigInputs"
+        },
+        "shadow": {
+          "$ref": "#/$defs/Shadow"
+        },
+        "sky": {
+          "$ref": "#/$defs/Sky"
+        },
+        "sun": {
+          "$ref": "#/$defs/Sun"
+        },
+        "version": {
+          "const": "1",
+          "default": "1",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rig",
+        "mood",
+        "sun",
+        "sky",
+        "exposure",
+        "shadow",
+        "ao"
+      ],
+      "title": "LightingSpec",
       "type": "object"
     },
     "Opening": {
@@ -128,6 +254,39 @@
       ],
       "title": "OpeningKind",
       "type": "string"
+    },
+    "RigInputs": {
+      "properties": {
+        "exposure": {
+          "title": "Exposure",
+          "type": "number"
+        },
+        "hdri_preset": {
+          "title": "Hdri Preset",
+          "type": "string"
+        },
+        "room_light_kelvin": {
+          "title": "Room Light Kelvin",
+          "type": "integer"
+        },
+        "sun_azimuth_deg": {
+          "title": "Sun Azimuth Deg",
+          "type": "number"
+        },
+        "sun_elevation_deg": {
+          "title": "Sun Elevation Deg",
+          "type": "number"
+        }
+      },
+      "required": [
+        "hdri_preset",
+        "sun_elevation_deg",
+        "sun_azimuth_deg",
+        "room_light_kelvin",
+        "exposure"
+      ],
+      "title": "RigInputs",
+      "type": "object"
     },
     "Room": {
       "properties": {
@@ -205,6 +364,85 @@
       "title": "ScaleMethod",
       "type": "string"
     },
+    "Shadow": {
+      "properties": {
+        "bias": {
+          "title": "Bias",
+          "type": "number"
+        },
+        "center": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Center",
+          "type": "array"
+        },
+        "map_size": {
+          "title": "Map Size",
+          "type": "integer"
+        },
+        "normal_bias": {
+          "title": "Normal Bias",
+          "type": "number"
+        },
+        "radius": {
+          "title": "Radius",
+          "type": "number"
+        }
+      },
+      "required": [
+        "center",
+        "radius",
+        "map_size",
+        "bias",
+        "normal_bias"
+      ],
+      "title": "Shadow",
+      "type": "object"
+    },
+    "Sky": {
+      "properties": {
+        "background": {
+          "title": "Background",
+          "type": "string"
+        },
+        "environment_intensity": {
+          "title": "Environment Intensity",
+          "type": "number"
+        },
+        "hemisphere_ground": {
+          "title": "Hemisphere Ground",
+          "type": "string"
+        },
+        "hemisphere_intensity": {
+          "title": "Hemisphere Intensity",
+          "type": "number"
+        },
+        "hemisphere_sky": {
+          "title": "Hemisphere Sky",
+          "type": "string"
+        }
+      },
+      "required": [
+        "background",
+        "hemisphere_sky",
+        "hemisphere_ground",
+        "hemisphere_intensity",
+        "environment_intensity"
+      ],
+      "title": "Sky",
+      "type": "object"
+    },
     "Spawn": {
       "properties": {
         "position": {
@@ -220,6 +458,42 @@
         "yaw_degrees"
       ],
       "title": "Spawn",
+      "type": "object"
+    },
+    "Sun": {
+      "properties": {
+        "color": {
+          "title": "Color",
+          "type": "string"
+        },
+        "direction": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Direction",
+          "type": "array"
+        },
+        "intensity": {
+          "title": "Intensity",
+          "type": "number"
+        }
+      },
+      "required": [
+        "direction",
+        "color",
+        "intensity"
+      ],
+      "title": "Sun",
       "type": "object"
     },
     "TourStop": {
@@ -531,6 +805,9 @@
       ],
       "title": "Design Vibe"
     },
+    "lighting": {
+      "$ref": "#/$defs/LightingSpec"
+    },
     "openings": {
       "items": {
         "$ref": "#/$defs/Opening"
@@ -626,6 +903,7 @@
     "alignment",
     "design_vibe",
     "bake",
+    "lighting",
     "assets"
   ],
   "title": "TemplateManifest",

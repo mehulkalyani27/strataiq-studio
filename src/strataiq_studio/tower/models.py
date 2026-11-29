@@ -3,6 +3,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from strataiq_studio.geometry.lighting import LightingSpec
 from strataiq_studio.models import Bounds, Opening, Room, Spawn, Wall, WallCollider
 
 
@@ -87,6 +88,7 @@ class TemplateManifest(BaseModel):
     alignment: AlignmentResult
     design_vibe: str | None
     bake: BakeState
+    lighting: LightingSpec
     assets: dict[str, str | None]
 
 
