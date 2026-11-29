@@ -8,6 +8,9 @@ from shapely.geometry import Polygon
 from strataiq_studio.code_mode import catalog, guardrails
 from strataiq_studio.code_mode.results import GuardrailRejection
 from strataiq_studio.errors import GuardrailViolationError
+from strataiq_studio.geometry.plan import GeometryPlan, validate_geometry_plan
+from strataiq_studio.geometry.viewer_config import AmbientMood, ViewerExperienceConfig, check_references
+from strataiq_studio.ingestion.spec_models import DrawingSpec
 from strataiq_studio.models import (
     CameraWaypoint,
     FloorPlan,
@@ -22,8 +25,18 @@ MAX_CAMERA_WAYPOINTS = 20
 SPAWN_WAYPOINT_ID = "spawn"
 UNBOUND = "unbound"
 
-READ_ONLY_METHODS = frozenset({"get_scene_summary", "list_materials", "list_staging_assets"})
-MUTATING_METHODS = frozenset({"assign_material", "set_lighting", "place_asset", "set_camera_tour"})
+READ_ONLY_METHODS = frozenset({"get_scene_summary", "list_materials", "list_staging_assets", "get_drawing"})
+MUTATING_METHODS = frozenset(
+    {
+        "assign_material",
+        "set_lighting",
+        "place_asset",
+        "set_camera_tour",
+        "configure_geometry",
+        "set_viewer_experience",
+        "set_ambient_mood",
+    }
+)
 SDK_METHODS = READ_ONLY_METHODS | MUTATING_METHODS
 
 Result = dict[str, Any]
@@ -38,9 +51,15 @@ def _number(value: object, name: str) -> float:
 class StrataSceneSDK:
     """The only object injected into the Code Mode sandbox; signatures map 1:1 to an edge isolate binding."""
 
-    def __init__(self, floorplan: FloorPlan, patch: HitlOverridePatch | None = None) -> None:
+    def __init__(
+        self, floorplan: FloorPlan, patch: HitlOverridePatch | None = None, drawing: DrawingSpec | None = None
+    ) -> None:
         self._floorplan = floorplan
         self._patch = patch or HitlOverridePatch()
+        self._drawing = drawing
+        self.geometry = GeometryPlan()
+        self.ambient_mood: AmbientMood | None = None
+        self.viewer_config: ViewerExperienceConfig | None = None
         self.persona_id = UNBOUND
         self.lineage_step_id = UNBOUND
         self.rejections: list[GuardrailRejection] = []
@@ -235,3 +254,64 @@ class StrataSceneSDK:
             return {"ok": True, "waypoint_count": len(parsed)}
 
         return self._mutate("set_camera_tour", action)
+
+    def get_drawing(self) -> Result:
+        self.call_log.append((self.persona_id, "get_drawing"))
+        spec = self._drawing
+        if spec is None:
+            return {"available": False}
+        return {
+            "available": True,
+            "totals": spec.totals.model_dump(mode="json"),
+            "wall_thickness_m": sorted({wall.thickness_m for wall in spec.walls}),
+            "openings": [
+                {"id": o.id, "kind": o.kind, "width_m": o.width_m, "host_wall_id": o.host_wall_id}
+                for o in spec.openings
+            ],
+            "rooms": [{"id": r.id, "name": r.name, "area_sqm": r.area_sqm} for r in spec.rooms],
+            "units": [{"id": u.id, "name": u.name, "area_sqm": u.area_sqm} for u in spec.units_detected],
+            "annotations": [a.text for a in spec.annotations][:40],
+            "geometry": self.geometry.model_dump(mode="json"),
+        }
+
+    def configure_geometry(
+        self,
+        wall_height_m: float,
+        door_height_m: float,
+        window_sill_m: float,
+        window_head_m: float,
+        ceiling_enabled: bool = True,
+    ) -> Result:
+        def action() -> Result:
+            plan = GeometryPlan(
+                wall_height_m=_number(wall_height_m, "wall_height_m"),
+                door_height_m=_number(door_height_m, "door_height_m"),
+                window_sill_m=_number(window_sill_m, "window_sill_m"),
+                window_head_m=_number(window_head_m, "window_head_m"),
+                ceiling_enabled=bool(ceiling_enabled),
+            )
+            validate_geometry_plan(plan)
+            self.geometry = plan
+            return {"ok": True}
+
+        return self._mutate("configure_geometry", action)
+
+    def set_viewer_experience(self, config: dict[str, Any]) -> Result:
+        def action() -> Result:
+            parsed = ViewerExperienceConfig.model_validate(config)
+            room_ids = {room.id for level in self._floorplan.levels for room in level.rooms}
+            unit_ids = {unit.id for unit in self._drawing.units_detected} if self._drawing else set()
+            check_references(parsed, room_ids, unit_ids)
+            self.viewer_config = parsed.model_copy(update={"ambient_mood": self.ambient_mood or parsed.ambient_mood})
+            return {"ok": True, "tour_stops": len(parsed.tour_stops)}
+
+        return self._mutate("set_viewer_experience", action)
+
+    def set_ambient_mood(self, mood: str) -> Result:
+        def action() -> Result:
+            self.ambient_mood = AmbientMood(mood)
+            if self.viewer_config is not None:
+                self.viewer_config = self.viewer_config.model_copy(update={"ambient_mood": self.ambient_mood})
+            return {"ok": True, "mood": self.ambient_mood.value}
+
+        return self._mutate("set_ambient_mood", action)

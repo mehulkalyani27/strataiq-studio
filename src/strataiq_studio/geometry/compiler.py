@@ -1,0 +1,171 @@
+import math
+from dataclasses import dataclass
+
+import numpy as np
+import trimesh
+from shapely.geometry import Polygon
+from trimesh.creation import extrude_polygon
+from trimesh.visual.material import PBRMaterial
+
+from strataiq_studio.code_mode import catalog
+from strataiq_studio.code_mode.catalog import PbrSpec
+from strataiq_studio.geometry.plan import GeometryPlan
+from strataiq_studio.ingestion.spec_models import DrawingSpec, Point2, SpecOpening, SpecWall
+from strataiq_studio.models import HitlOverridePatch
+
+GLASS_THICKNESS_M = 0.02
+MIN_PIECE_M = 0.02
+PICK_PREFIX = "pick_"
+GLASS_PREFIX = "glass_"
+FURN_PREFIX = "furn_"
+PICK_PBR = PbrSpec("#ffffff", 1.0, 0.0, 0.0)
+
+
+@dataclass
+class CompiledScene:
+    """Unbaked geometry with PBR materials: lighting is applied afterwards by the Blender bake, never here."""
+
+    glb: bytes
+    mesh_names: list[str]
+    triangle_count: int
+    pick_shells: dict[str, str]
+    bounds_min: tuple[float, float, float]
+    bounds_max: tuple[float, float, float]
+
+
+def _apply_material(mesh: trimesh.Trimesh, pbr: PbrSpec) -> None:
+    channels = [int(pbr.base_color[i : i + 2], 16) / 255.0 for i in (1, 3, 5)]
+    mesh.visual = trimesh.visual.TextureVisuals(
+        material=PBRMaterial(
+            baseColorFactor=[*channels, pbr.alpha],
+            metallicFactor=pbr.metallic,
+            roughnessFactor=pbr.roughness,
+            alphaMode="BLEND" if pbr.alpha < 1.0 else "OPAQUE",
+        )
+    )
+
+
+def _oriented_box(
+    span: tuple[float, float, float, float], thickness: float, frame: tuple[np.ndarray, float]
+) -> trimesh.Trimesh:
+    (u0, u1, y0, y1), (origin, angle) = span, frame
+    box: trimesh.Trimesh = trimesh.creation.box(extents=(u1 - u0, y1 - y0, thickness))
+    box.apply_translation(((u0 + u1) / 2, (y0 + y1) / 2, 0.0))
+    transform = trimesh.transformations.rotation_matrix(-angle, (0, 1, 0))
+    transform[:3, 3] = (origin[0], 0.0, origin[1])
+    box.apply_transform(transform)
+    return box
+
+
+def _wall_axes(wall: SpecWall) -> tuple[np.ndarray, float, float]:
+    start = np.array(wall.start)
+    delta = np.array(wall.end) - start
+    return start, math.atan2(delta[1], delta[0]), float(np.hypot(*delta))
+
+
+def _opening_span(opening: SpecOpening, wall: SpecWall, length: float) -> tuple[float, float]:
+    start, angle, _ = _wall_axes(wall)
+    along = (opening.position[0] - start[0]) * math.cos(angle) + (opening.position[1] - start[1]) * math.sin(angle)
+    half = opening.width_m / 2
+    return max(0.0, along - half), min(length, along + half)
+
+
+def _wall_pieces(
+    wall: SpecWall, openings: list[SpecOpening], plan: GeometryPlan
+) -> tuple[list[trimesh.Trimesh], list[tuple[trimesh.Trimesh, str]]]:
+    start, angle, length = _wall_axes(wall)
+    height = plan.wall_height_m
+    spans = sorted(
+        ((*_opening_span(o, wall, length), o) for o in openings if o.host_wall_id == wall.id), key=lambda s: s[0]
+    )
+    solids: list[trimesh.Trimesh] = []
+    glass: list[tuple[trimesh.Trimesh, str]] = []
+    cursor = 0.0
+
+    def box(u0: float, u1: float, y0: float, y1: float, thick: float = wall.thickness_m) -> trimesh.Trimesh:
+        return _oriented_box((u0, u1, y0, y1), thick, (start, angle))
+
+    for u0, u1, opening in spans:
+        if u1 - u0 < MIN_PIECE_M or u0 < cursor:
+            continue
+        if u0 - cursor > MIN_PIECE_M:
+            solids.append(box(cursor, u0, 0.0, height))
+        if opening.kind == "DOOR":
+            solids.append(box(u0, u1, plan.door_height_m, height))
+        else:
+            solids.append(box(u0, u1, 0.0, plan.window_sill_m))
+            solids.append(box(u0, u1, plan.window_head_m, height))
+            glass.append((box(u0, u1, plan.window_sill_m, plan.window_head_m, GLASS_THICKNESS_M), opening.id))
+        cursor = u1
+    if length - cursor > MIN_PIECE_M:
+        solids.append(box(cursor, length, 0.0, height))
+    return solids, glass
+
+
+def _slab(polygon: list[Point2], y0: float, thickness: float) -> trimesh.Trimesh:
+    slab = extrude_polygon(Polygon(polygon), thickness)
+    slab.apply_transform(trimesh.transformations.euler_matrix(math.pi / 2, 0, 0))
+    slab.apply_translation((0, y0 + thickness, 0))
+    return slab
+
+
+def _pick_volume(polygon: list[Point2], height: float) -> trimesh.Trimesh:
+    return _slab(polygon, 0.0, height)
+
+
+def _furniture_boxes(spec: DrawingSpec, patch: HitlOverridePatch) -> list[tuple[str, trimesh.Trimesh]]:
+    boxes: list[tuple[str, trimesh.Trimesh]] = []
+    for index, asset in enumerate(patch.staging_assets):
+        info = catalog.get_staging_asset(asset.asset_id)
+        if info is None:
+            continue
+        height = catalog.STAGING_HEIGHTS_M.get(asset.asset_id, 0.6)
+        box = trimesh.creation.box(extents=(info.width_m, height, info.depth_m))
+        box.apply_transform(trimesh.transformations.rotation_matrix(-math.radians(asset.rotation_deg), (0, 1, 0)))
+        box.apply_translation((asset.position_xz[0], height / 2, asset.position_xz[1]))
+        boxes.append((f"{FURN_PREFIX}{index}_{asset.asset_id}", box))
+    return boxes
+
+
+def _pbr_for(patch: HitlOverridePatch, target: str, surface_class: str, default: PbrSpec) -> PbrSpec:
+    for binding in patch.material_bindings:
+        if binding.anchor.semantic_path == target and binding.surface_class == surface_class:
+            return catalog.PBR_BY_PRESET.get(binding.preset_id, default)
+    return default
+
+
+def compile_scene(spec: DrawingSpec, plan: GeometryPlan, patch: HitlOverridePatch) -> CompiledScene:
+    parts: list[tuple[str, trimesh.Trimesh, PbrSpec]] = []
+    facade = _pbr_for(patch, "facade", "IfcWall", catalog.DEFAULT_WALL_PBR)
+    for wall in spec.walls:
+        solids, glass = _wall_pieces(wall, spec.openings, plan)
+        parts.extend((f"wall_{wall.id}_{index}", piece, facade) for index, piece in enumerate(solids))
+        parts.extend((f"{GLASS_PREFIX}{opening_id}", pane, catalog.GLASS_PBR) for pane, opening_id in glass)
+    floor_pbr = _pbr_for(patch, "floors", "IfcSlab", catalog.DEFAULT_FLOOR_PBR)
+    ceiling_pbr = _pbr_for(patch, "ceilings", "IfcCovering", catalog.DEFAULT_CEILING_PBR)
+    for room in spec.rooms:
+        polygon = [(p[0], p[1]) for p in room.polygon]
+        parts.append((f"floor_{room.id}", _slab(polygon, -plan.floor_thickness_m, plan.floor_thickness_m), floor_pbr))
+        if plan.ceiling_enabled:
+            parts.append(
+                (f"ceiling_{room.id}", _slab(polygon, plan.wall_height_m, plan.ceiling_thickness_m), ceiling_pbr)
+            )
+    parts.extend((name, furniture, catalog.FURNITURE_PBR) for name, furniture in _furniture_boxes(spec, patch))
+    pick_shells = {unit.id: f"{PICK_PREFIX}{unit.id}" for unit in spec.units_detected}
+    for unit in spec.units_detected:
+        volume = _pick_volume([(p[0], p[1]) for p in unit.polygon], plan.wall_height_m)
+        parts.append((pick_shells[unit.id], volume, PICK_PBR))
+
+    scene = trimesh.Scene()
+    for name, mesh, pbr in parts:
+        _apply_material(mesh, PICK_PBR if name.startswith(PICK_PREFIX) else pbr)
+        scene.add_geometry(mesh, node_name=name, geom_name=name)
+    low, high = scene.bounds
+    return CompiledScene(
+        glb=bytes(scene.export(file_type="glb")),
+        mesh_names=[name for name, _, _ in parts],
+        triangle_count=sum(len(mesh.faces) for _, mesh, _ in parts),
+        pick_shells=pick_shells,
+        bounds_min=(float(low[0]), float(low[1]), float(low[2])),
+        bounds_max=(float(high[0]), float(high[1]), float(high[2])),
+    )

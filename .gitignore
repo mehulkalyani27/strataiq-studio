@@ -12,3 +12,4 @@ dist/
 .work/
 graphify-out/
 .claude/settings.local.json
+node_modules/

@@ -1,4 +1,3 @@
-from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -6,12 +5,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from strataiq_studio.code_mode.results import GuardrailRejection
 from strataiq_studio.models import AgentProvider, HitlOverridePatch
-
-
-class AiDesignStatus(StrEnum):
-    COMPLETED = "COMPLETED"
-    FALLBACK_DEFAULTS = "FALLBACK_DEFAULTS"
-    SKIPPED = "SKIPPED"
 
 
 class DesignJobContext(BaseModel):
@@ -26,7 +19,6 @@ class DesignJobContext(BaseModel):
     policy_snapshot: dict[str, Any] = Field(default_factory=dict)
     tower_id: str | None = None
     tower_style: dict[str, Any] | None = None
-    seed_camera: dict[str, Any] | None = None
 
 
 class AgentStepRecord(BaseModel):
@@ -43,6 +35,7 @@ class AgentStepRecord(BaseModel):
     ast_valid: bool
     success: bool
     error: str | None = None
+    scene_plan: dict[str, Any] | None = None
     duration_ms: int
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
@@ -61,7 +54,6 @@ class CriticReport(BaseModel):
 class DesignRunResult(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
-    status: AiDesignStatus
     provider: AgentProvider
     patch: HitlOverridePatch | None = None
     steps: list[AgentStepRecord] = Field(default_factory=list)
@@ -69,4 +61,4 @@ class DesignRunResult(BaseModel):
     lineage_id: str | None = None
     lineage_sha256: str | None = None
     mlflow_run_id: str | None = None
-    error: str | None = None
+    scene_plan: dict[str, Any] | None = None

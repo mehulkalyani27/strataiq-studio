@@ -1,0 +1,175 @@
+import json
+import stat
+import sys
+import textwrap
+from pathlib import Path
+
+import ezdxf
+import pytest
+
+from strataiq_studio.errors import DrawingParseError, UnsupportedSourceFormatError
+from strataiq_studio.ingestion.dwg_dxf_to_markdown import (
+    ODA_ENV_VAR,
+    SpecArtifacts,
+    convert_drawing_to_spec,
+    spec_twin_sha256,
+)
+from strataiq_studio.ingestion.dxf_parser import parse_dxf
+from strataiq_studio.ingestion.sample_dxf import build_sample_floor_dxf
+
+
+@pytest.fixture
+def spec_2bhk(tmp_path: Path) -> SpecArtifacts:
+    drawing = build_sample_floor_dxf(tmp_path / "flat.dxf", variant="2bhk")
+    return convert_drawing_to_spec(drawing, tmp_path / "ws")
+
+
+def test_wall_thickness_comes_from_closed_wall_outlines(spec_2bhk: SpecArtifacts) -> None:
+    walls = spec_2bhk.spec.walls
+    assert len(walls) == 8
+    assert {w.source for w in walls} == {"CLOSED_POLYGON"}
+    assert sorted(w.thickness_m for w in walls) == [0.115] * 4 + [0.23] * 4
+    outer = [w for w in walls if w.thickness_m == 0.23]
+    assert sorted(w.length_m for w in outer) == pytest.approx(
+        [7.83, 7.83, 8.43, 8.43], abs=0.001
+    )  # corner overlap included
+
+
+def test_openings_have_measured_widths_and_host_walls(spec_2bhk: SpecArtifacts) -> None:
+    openings = spec_2bhk.spec.openings
+    kinds = [o.kind for o in openings]
+    assert (kinds.count("DOOR"), kinds.count("WINDOW")) == (6, 5)
+    assert sorted({o.width_m for o in openings}) == [0.75, 0.9, 1.2, 1.5]
+    assert all(o.width_source == "BLOCK" for o in openings)
+    assert all(o.host_wall_id for o in openings)
+    main_door = openings[0]
+    assert main_door.block == "DOOR_90" and main_door.host_wall_id == "wall_01"
+
+
+def test_room_schedule_units_and_annotations(spec_2bhk: SpecArtifacts) -> None:
+    spec = spec_2bhk.spec
+    rooms = {r.name: r for r in spec.rooms}
+    assert set(rooms) == {"LIVING", "KITCHEN", "BATH 2", "MASTER BEDROOM", "BATH 1", "BEDROOM 2"}
+    assert rooms["LIVING"].area_sqm == pytest.approx(18.65, abs=0.01)
+    assert rooms["MASTER BEDROOM"].area_sqm == pytest.approx(11.962, abs=0.01)
+    assert spec.totals.room_area_sqm == pytest.approx(sum(r.area_sqm for r in spec.rooms), abs=0.001)
+    assert len(spec.units_detected) == 1 and spec.units_detected[0].name == "2BHK Flat"
+    assert len(spec.units_detected[0].room_ids) == 6 and all(r.unit_id == "unit_01" for r in spec.rooms)
+    texts = {a.text for a in spec.annotations}
+    assert {"LIVING", "KITCHEN", "2BHK Flat"} <= texts and any(t.endswith("m2") for t in texts)
+    assert {layer.name for layer in spec.layers} >= {"A-WALL", "A-ROOM", "A-UNIT", "A-DOOR", "A-GLAZ"}
+    assert next(layer for layer in spec.layers if layer.name == "A-WALL").entities == {"LWPOLYLINE": 8}
+
+
+def test_markdown_contains_every_extracted_fact(spec_2bhk: SpecArtifacts) -> None:
+    markdown = spec_2bhk.markdown_path.read_text()
+    spec = spec_2bhk.spec
+    for wall in spec.walls:
+        assert wall.id in markdown and f"({wall.start[0]:.3f}, {wall.start[1]:.3f})" in markdown
+    for opening in spec.openings:
+        assert opening.id in markdown and f"{opening.width_m:.3f}" in markdown
+    for room in spec.rooms:
+        assert room.name in markdown and f"{room.area_sqm:.3f}" in markdown
+        assert all(f"({x:.3f}, {z:.3f})" in markdown for x, z in room.polygon)
+    for annotation in spec.annotations:
+        assert annotation.text in markdown
+    assert "## 7. Room schedule" in markdown and "## 5. Walls" in markdown
+    assert spec_twin_sha256(spec) in markdown
+
+
+def test_floorplan_json_is_the_exact_twin_and_still_a_valid_floorplan(spec_2bhk: SpecArtifacts) -> None:
+    payload = json.loads(spec_2bhk.floorplan_path.read_text())
+    assert payload["drawing_spec"] == json.loads(json.dumps(spec_2bhk.spec.as_dict()))
+    assert payload["origin_rebased"] is True and payload["units"] == "meters"
+    assert len(payload["levels"][0]["walls"]) == len(payload["drawing_spec"]["walls"])
+
+
+def test_drawing_origin_and_units_do_not_change_the_local_spec(tmp_path: Path) -> None:
+    near = convert_drawing_to_spec(build_sample_floor_dxf(tmp_path / "a.dxf", variant="2bhk"), tmp_path / "wa").spec
+    far = convert_drawing_to_spec(
+        build_sample_floor_dxf(tmp_path / "b.dxf", variant="2bhk", drawing_units="mm", origin=(1200.0, 800.0)),
+        tmp_path / "wb",
+    ).spec
+    assert [r.area_sqm for r in near.rooms] == pytest.approx([r.area_sqm for r in far.rooms], abs=0.001)
+    assert [x for w in near.walls for x in (w.thickness_m, w.length_m)] == pytest.approx(
+        [x for w in far.walls for x in (w.thickness_m, w.length_m)], abs=0.001
+    )
+    assert far.units.factor_to_m == 0.001 and far.frame.datum_xy == pytest.approx((1204.1, 803.8), abs=0.01)
+
+
+def test_double_line_walls_are_paired_into_one_wall(tmp_path: Path) -> None:
+    document = ezdxf.new("R2010")
+    document.header["$INSUNITS"] = 6
+    msp = document.modelspace()
+    for offset in (0.0, 0.2):
+        msp.add_line((0, offset), (10, offset), dxfattribs={"layer": "A-WALL"})
+        msp.add_line((0, 6 + offset), (10, 6 + offset), dxfattribs={"layer": "A-WALL"})
+    for offset in (0.0, 0.2):
+        msp.add_line((offset, 0), (offset, 6.2), dxfattribs={"layer": "A-WALL"})
+    path = tmp_path / "double.dxf"
+    document.saveas(str(path))
+    drawing = parse_dxf(path)
+    walls = drawing.plan.levels[0].walls
+    assert [m["source"] for m in drawing.wall_meta].count("DOUBLE_LINE") == 3
+    assert all(
+        w.thickness == pytest.approx(0.2, abs=0.001)
+        for w, m in zip(walls, drawing.wall_meta, strict=True)
+        if m["source"] == "DOUBLE_LINE"
+    )
+    assert any("thickness not found" in w for w in drawing.warnings) is False
+
+
+def test_single_lines_get_a_default_thickness_and_a_warning(tmp_path: Path) -> None:
+    drawing = parse_dxf(build_sample_floor_dxf(tmp_path / "t.dxf", variant="typical"))
+    assert {w.thickness for w in drawing.plan.levels[0].walls} == {0.2}
+    assert any("thickness not found" in w for w in drawing.warnings)
+
+
+def _fake_oda(directory: Path, source_dxf: Path) -> Path:
+    script = directory / "ODAFileConverter"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        + textwrap.dedent(
+            f"""
+            import json, shutil, sys
+            in_dir, out_dir, version, out_type, recurse, audit, name = sys.argv[1:8]
+            open({str(directory / "oda_args.json")!r}, "w").write(json.dumps(sys.argv[1:]))
+            shutil.copy({str(source_dxf)!r}, out_dir + "/" + name.rsplit(".", 1)[0] + ".dxf")
+            """
+        )
+    )
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return script
+
+
+def test_dwg_without_the_converter_explains_how_to_proceed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ODA_ENV_VAR, str(tmp_path / "missing"))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    dwg = tmp_path / "plan.dwg"
+    dwg.write_bytes(b"AC1032 not really")
+    from strataiq_studio.ingestion import dwg_dxf_to_markdown as module  # noqa: PLC0415
+
+    monkeypatch.setattr(module, "ODA_MACOS_PATHS", ())
+    with pytest.raises(UnsupportedSourceFormatError, match="ODA File Converter"):
+        convert_drawing_to_spec(dwg, tmp_path / "ws")
+
+
+def test_dwg_is_converted_through_oda_and_recorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = build_sample_floor_dxf(tmp_path / "real.dxf", variant="2bhk")
+    monkeypatch.setenv(ODA_ENV_VAR, str(_fake_oda(tmp_path, source)))
+    dwg = tmp_path / "plan.dwg"
+    dwg.write_bytes(b"AC1032 stand-in")
+    artifacts = convert_drawing_to_spec(dwg, tmp_path / "ws")
+    args = json.loads((tmp_path / "oda_args.json").read_text())
+    assert args[2:6] == ["ACAD2018", "DXF", "0", "1"] and args[6] == "plan.dwg"
+    assert artifacts.spec.source.converted_from == "plan.dwg" and artifacts.spec.totals.room_count == 6
+    assert "converted from | plan.dwg" in artifacts.markdown_path.read_text()
+
+
+def test_bad_inputs_fail_clearly(tmp_path: Path) -> None:
+    with pytest.raises(UnsupportedSourceFormatError):
+        convert_drawing_to_spec(tmp_path / "model.ifc", tmp_path / "ws")
+    broken = tmp_path / "broken.dxf"
+    broken.write_text("not a dxf at all")
+    with pytest.raises(DrawingParseError):
+        convert_drawing_to_spec(broken, tmp_path / "ws")

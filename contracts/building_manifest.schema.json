@@ -90,6 +90,18 @@
           "title": "Bake Status",
           "type": "string"
         },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
         "floors": {
           "items": {
             "type": "integer"

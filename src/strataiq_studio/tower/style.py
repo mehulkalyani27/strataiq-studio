@@ -1,6 +1,4 @@
 import json
-import os
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -8,11 +6,11 @@ from pydantic import BaseModel, Field
 
 from strataiq_studio.code_mode.sdk import StrataSceneSDK
 from strataiq_studio.models import HitlOverridePatch
+from strataiq_studio.storage.atomic import atomic_write_text
 from strataiq_studio.storage.local_store import LocalArtifactStore
 
 STYLE_FILENAME = "style_profile.json"
 SEED_PERSONA = "tower_style_inheritance"
-CAMERA_SEED_PERSONA = "playable_fallback"
 
 
 class StyleBinding(BaseModel):
@@ -61,11 +59,7 @@ class TowerStyleStore:
 
     def _save(self, tenant_id: str, tower_id: str, canon: TowerStyleCanon) -> None:
         path = self._path(tenant_id, tower_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, temp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(canon.model_dump(mode="json"), handle, indent=2, sort_keys=True)
-        Path(temp).replace(path)
+        atomic_write_text(path, json.dumps(canon.model_dump(mode="json"), indent=2, sort_keys=True))
 
     def adopt_if_absent(
         self, tenant_id: str, tower_id: str, template_id: str, patch: HitlOverridePatch
@@ -92,8 +86,8 @@ class TowerStyleStore:
         return True
 
 
-def seed_tower_style(sdk: StrataSceneSDK, style: dict[str, Any] | None, camera: dict[str, Any] | None) -> None:
-    """Pre-apply the canon and the playable-first camera through the guarded SDK so the result is attributable."""
+def seed_tower_style(sdk: StrataSceneSDK, style: dict[str, Any] | None) -> None:
+    """Pre-apply the tower canon through the guarded SDK so the result is attributable."""
     if style:
         sdk.bind(SEED_PERSONA, "step-seed-style")
         for binding in style.get("material_bindings", []):
@@ -107,9 +101,6 @@ def seed_tower_style(sdk: StrataSceneSDK, style: dict[str, Any] | None, camera: 
                 rig["room_light_kelvin"],
                 rig["exposure"],
             )
-    if camera:
-        sdk.bind(CAMERA_SEED_PERSONA, "step-seed-camera")
-        sdk.set_camera_tour(camera["spawn_xyz"], camera["waypoints"])
 
 
 def enforce_tower_lighting(patch: HitlOverridePatch, style: dict[str, Any] | None) -> HitlOverridePatch:

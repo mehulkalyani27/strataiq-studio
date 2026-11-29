@@ -298,14 +298,15 @@ class BrokenLlm:
         raise RuntimeError("down")
 
 
-def test_optional_llm_enrichment_polishes_only_active_rules_and_never_raises(tmp_path: Path) -> None:
+def test_optional_llm_enrichment_polishes_only_active_rules_and_surfaces_llm_failures(tmp_path: Path) -> None:
     engine = MemoryEngine(tmp_path / "memory")
     for index in (1, 2):
         _, ai_patch = design(engine, new_job(tmp_path, f"job-{index}"))
         engine.record_hitl_feedback(TENANT_A, ai_patch, human_edit(ai_patch, floors="polished_concrete"))
     before = rules_by_key(engine)["material:floors->polished_concrete"].directive
 
-    assert asyncio.run(enrich_active_rules(engine.procedural, TENANT_A, BrokenLlm())) == 0
+    with pytest.raises(RuntimeError, match="down"):
+        asyncio.run(enrich_active_rules(engine.procedural, TENANT_A, BrokenLlm()))
     assert rules_by_key(engine)["material:floors->polished_concrete"].directive == before
 
     assert asyncio.run(enrich_active_rules(engine.procedural, TENANT_A, RewritingLlm())) == 1
@@ -330,7 +331,7 @@ def test_memory_counts_and_human_override_rate_reach_mlflow(tmp_path: Path, monk
         _, ai_patch = design(engine, new_job(tmp_path, f"job-{index}"))
         engine.record_hitl_feedback(TENANT_A, ai_patch, human_edit(ai_patch, floors="polished_concrete", exposure=1.4))
 
-    tracker = MlflowRunTracker(uri, "memory-test", tmp_path)
+    tracker = MlflowRunTracker(uri, "memory-test")
     job3 = new_job(tmp_path, "job-3")
     _, ai_patch = design(engine, job3, tracker=tracker)
     audit = ai_patch.ai_design_audit

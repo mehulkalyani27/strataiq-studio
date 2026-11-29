@@ -4,10 +4,13 @@ import json
 from pathlib import Path
 from typing import Any
 
-from strataiq_studio.agents.models import AiDesignStatus, DesignJobContext, DesignRunResult
+import pytest
+
+from strataiq_studio.agents.models import DesignJobContext, DesignRunResult
 from strataiq_studio.agents.orchestrator import DesignOrchestrator
 from strataiq_studio.constants import HITL_PATCH_FILENAME, LINEAGE_FILENAME
 from strataiq_studio.contracts import validate_against_contract
+from strataiq_studio.errors import PipelineExecutionError
 from strataiq_studio.lineage.tracker import patch_design_sha256, record_compiled_glb, record_human_signoff, sha256_json
 from strataiq_studio.models import HitlOverridePatch, LightingRig
 from support import GOOD_SCRIPTS, LIGHTING, NOOP, STAGING_BAD, STAGING_GOOD, FailingLlm, ScriptedLlm
@@ -34,7 +37,6 @@ def test_five_personas_end_to_end(job_dir: Path) -> None:
     llm = ScriptedLlm(GOOD_SCRIPTS)
     result = run(DesignOrchestrator(llm), make_ctx(job_dir))
 
-    assert result.status is AiDesignStatus.COMPLETED
     assert result.critic is not None
     assert result.critic.approved is True
     assert result.critic.overall == 1.0
@@ -147,26 +149,39 @@ def test_critic_triggers_one_targeted_refinement(job_dir: Path) -> None:
 
 
 def test_refinement_is_capped_at_one_pass(job_dir: Path) -> None:
-    scripts = {**GOOD_SCRIPTS, "lighting_director": [NOOP]}
+    scripts = {**GOOD_SCRIPTS, "staging_specialist": [NOOP]}
     result = run(DesignOrchestrator(ScriptedLlm(scripts)), make_ctx(job_dir))
-    assert [s.kind for s in result.steps if s.persona_id == "lighting_director"] == ["primary", "refine"]
+    assert [s.kind for s in result.steps if s.persona_id == "staging_specialist"] == ["primary", "refine"]
     assert result.critic is not None and result.critic.approved is False
-    assert load_patch(job_dir).lighting_rig is not None
 
 
-def test_provider_failure_falls_back_to_defaults_without_raising(job_dir: Path) -> None:
-    result = run(DesignOrchestrator(FailingLlm()), make_ctx(job_dir))
-    assert result.status is AiDesignStatus.FALLBACK_DEFAULTS
-    patch = load_patch(job_dir)
-    assert patch.lighting_rig is not None
-    assert patch.ai_design_audit is not None
-    assert all(s.guardrail_rejections_count == 0 for s in patch.ai_design_audit.persona_summaries)
+def test_probing_past_guardrail_rejections_is_fine_once_something_is_applied(job_dir: Path) -> None:
+    probing = "sdk.place_asset('living', 'coffee_table', 0.6, 2.0, 0)\nsdk.place_asset('living', 'sofa_3_seater', 2.5, 2.0, 0)"
+    result = run(DesignOrchestrator(ScriptedLlm({**GOOD_SCRIPTS, "staging_specialist": [probing]})), make_ctx(job_dir))
+    assert [s.kind for s in result.steps if s.persona_id == "staging_specialist"] == ["primary"]
+    assert len(load_patch(job_dir).staging_assets) == 1
 
 
-def test_missing_floorplan_falls_back(tmp_path: Path) -> None:
-    result = run(DesignOrchestrator(ScriptedLlm(GOOD_SCRIPTS)), make_ctx(tmp_path))
-    assert result.status is AiDesignStatus.FALLBACK_DEFAULTS
-    assert result.error
+def test_a_persona_that_sets_nothing_required_fails_loudly(job_dir: Path) -> None:
+    scripts = {**GOOD_SCRIPTS, "lighting_director": [NOOP]}
+    with pytest.raises(PipelineExecutionError, match="no lighting rig was set"):
+        run(DesignOrchestrator(ScriptedLlm(scripts)), make_ctx(job_dir))
+
+
+def test_provider_failure_raises_with_the_persona_and_cause(job_dir: Path) -> None:
+    with pytest.raises(PipelineExecutionError, match=r"spatial_architect.*provider down"):
+        run(DesignOrchestrator(FailingLlm()), make_ctx(job_dir))
+
+
+def test_a_persona_that_never_produces_a_valid_script_fails_loudly(job_dir: Path) -> None:
+    scripts = {**GOOD_SCRIPTS, "staging_specialist": [STAGING_BAD]}
+    with pytest.raises(PipelineExecutionError, match="staging_specialist"):
+        run(DesignOrchestrator(ScriptedLlm(scripts)), make_ctx(job_dir))
+
+
+def test_missing_floorplan_raises(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        run(DesignOrchestrator(ScriptedLlm(GOOD_SCRIPTS)), make_ctx(tmp_path))
 
 
 def _rig(patch: HitlOverridePatch) -> LightingRig:

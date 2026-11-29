@@ -7,6 +7,7 @@ from pathlib import Path
 
 from strataiq_studio.agents.models import DesignJobContext
 from strataiq_studio.config import Settings
+from strataiq_studio.ingestion.dwg_dxf_to_markdown import convert_drawing_to_spec
 from strataiq_studio.lineage.tracker import sha256_file
 from strataiq_studio.logging_setup import configure_logging
 from strataiq_studio.memory.feedback import HitlFeedbackMessage, process_feedback
@@ -17,9 +18,10 @@ from strataiq_studio.worker import consume_jobs, run_design_step
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="strataiq-studio")
     subcommands = parser.add_subparsers(dest="command")
-    run_local = subcommands.add_parser("run-local", help="Run the pipeline on a local drawing")
-    run_local.add_argument("input_path")
     subcommands.add_parser("worker", help="Run the Redis queue worker")
+    to_spec = subcommands.add_parser("drawing-to-spec", help="Stage 1: .dwg/.dxf -> drawing_spec.md + floorplan.json")
+    to_spec.add_argument("drawing_path", type=Path)
+    to_spec.add_argument("--workspace", type=Path, default=None, help="Defaults to a folder under LOCAL_STORAGE_ROOT")
     ai_design = subcommands.add_parser("ai-design", help="Run only the AI Art Director step on a job dir")
     ai_design.add_argument("--job-dir", type=Path, required=True)
     ai_design.add_argument("--brief", default="Modern, warm, family-friendly apartment.")
@@ -44,8 +46,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     configure_logging()
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command == "run-local":
-        sys.stdout.write(f"run-local not implemented yet: {args.input_path}\n")
+    if args.command == "drawing-to-spec":
+        settings = Settings()
+        workspace = args.workspace or settings.local_storage_root / "workspaces" / "local" / args.drawing_path.stem
+        artifacts = convert_drawing_to_spec(args.drawing_path, workspace)
+        sys.stdout.write(f"{artifacts.markdown_path}\n{artifacts.floorplan_path}\n")
         return 0
     if args.command == "worker":
         asyncio.run(consume_jobs(Settings()))

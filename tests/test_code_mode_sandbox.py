@@ -177,7 +177,8 @@ def test_lighting_and_camera_ranges(sandbox: CodeModeSandbox, sdk: StrataSceneSD
 def test_every_sdk_method_is_exposed() -> None:
     assert {
         "get_scene_summary", "list_materials", "list_staging_assets", "assign_material",
-        "set_lighting", "place_asset", "set_camera_tour",
+        "set_lighting", "place_asset", "set_camera_tour", "get_drawing", "configure_geometry",
+        "set_viewer_experience", "set_ambient_mood",
     } == SDK_METHODS  # fmt: skip
 
 

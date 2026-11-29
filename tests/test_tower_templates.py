@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,12 @@ import pytest
 from strataiq_studio import worker
 from strataiq_studio.config import Settings
 from strataiq_studio.constants import CONTRACTS_DIR
-from strataiq_studio.errors import DrawingParseError, UnsupportedSourceFormatError
+from strataiq_studio.errors import (
+    DrawingParseError,
+    PipelineExecutionError,
+    PreflightFailedError,
+    UnsupportedSourceFormatError,
+)
 from strataiq_studio.ingestion.dxf_parser import parse_dxf
 from strataiq_studio.ingestion.sample_dxf import build_sample_floor_dxf
 from strataiq_studio.memory.engine import MemoryEngine
@@ -34,15 +40,18 @@ from strataiq_studio.tower.models import (
     TemplateManifest,
 )
 from strataiq_studio.tower.playable import build_playable
-from support import NOOP, ScriptedLlm
+from support import DRAWING_SCRIPTS, DRAWING_SPATIAL, NOOP, ScriptedLlm
 
 TENANT, TOWER = "tenant-a", "tower-1"
 
 
 def settings_for(tmp_path: Path, **kwargs: Any) -> Settings:  # noqa: ANN401
-    kwargs.setdefault("agent_provider", "DISABLED")
+    kwargs.setdefault("agent_provider", "GEMINI_CLI")
     return Settings(
-        _env_file=None, local_storage_root=tmp_path / "storage", mlflow_tracking_uri="http://127.0.0.1:9", **kwargs
+        _env_file=None,
+        local_storage_root=tmp_path / "storage",
+        mlflow_tracking_uri=os.environ["TEST_MLFLOW_URI"],
+        **kwargs,
     )
 
 
@@ -62,8 +71,13 @@ def job(template_id: str, filename: str, **kwargs: Any) -> FloorIngestJob:  # no
     )  # fmt: skip
 
 
+@pytest.fixture(autouse=True)
+def _pipeline(pipeline_env: None) -> None:
+    return None
+
+
 def ingest(settings: Settings, j: FloorIngestJob, llm: Any = None) -> TemplateCompletion:  # noqa: ANN401
-    return asyncio.run(run_floor_ingest(j, settings, llm=llm))
+    return asyncio.run(run_floor_ingest(j, settings, llm=llm or ScriptedLlm(DRAWING_SCRIPTS)))
 
 
 def manifest_of(settings: Settings, template_id: str) -> TemplateManifest:
@@ -187,26 +201,6 @@ def plan_of(
     )  # fmt: skip
 
 
-BOX = [((0, 0), (8, 0)), ((8, 0), (8, 6)), ((8, 6), (0, 6)), ((0, 6), (0, 0)), ((4, 0), (4, 6))]
-
-
-def test_rooms_are_recovered_by_polygonizing_wall_lines() -> None:
-    play = build_playable(plan_of(BOX, []), [])
-    assert len(play.rooms) == 2
-    assert {"SYNTHETIC_ROOMS", "SYNTHETIC_UNITS", "SPAWN_FROM_ROOM", "AUTO_TOUR"} <= set(play.fallbacks)
-    assert [u.local_id for u in play.unit_shells] == ["U01"]
-    assert all(u.synthetic for u in play.unit_shells)
-
-
-def test_a_bare_outline_still_gives_one_room_and_a_playable_spawn() -> None:
-    play = build_playable(plan_of([((0, 0), (10, 0)), ((10, 0), (10, 5))], []), [])
-    assert len(play.rooms) == 1 and "SYNTHETIC_ROOMS" in play.fallbacks
-    x, _, z = play.spawn_position
-    from shapely.geometry import Point, Polygon  # noqa: PLC0415
-
-    assert Polygon(play.rooms[0].polygon).contains(Point(x, z))
-
-
 def test_spawn_and_tour_stops_are_inside_rooms_and_eye_height(tmp_path: Path) -> None:
     rebased = rebase_to_datum(parse_dxf(build_sample_floor_dxf(tmp_path / "t.dxf")))
     play = build_playable(rebased.plan, rebased.unit_polygons)
@@ -220,19 +214,23 @@ def test_spawn_and_tour_stops_are_inside_rooms_and_eye_height(tmp_path: Path) ->
         for s in play.tour
     )
     assert [u.local_id for u in play.unit_shells] == ["U01", "U02", "U03", "U04"]
-    assert not any(u.synthetic for u in play.unit_shells)
 
 
-def test_nothing_to_show_is_a_clear_error() -> None:
-    with pytest.raises(DrawingParseError):
-        build_playable(plan_of([], []), [])
+def test_incomplete_drawings_are_rejected_with_the_exact_missing_pieces(tmp_path: Path) -> None:
+    settings = settings_for(tmp_path)
+    bare = upload(settings, "bare.dxf", unit_layer=False, room_layer=False)
+    with pytest.raises(PreflightFailedError) as raised:
+        ingest(settings, job("t-bare", bare))
+    message = str(raised.value)
+    assert "closed room boundaries" in message and "closed unit outline" in message
+    assert "contains one of ['room', 'space', 'area']" in message and "Layers found:" in message
 
 
 def test_a_single_floor_upload_is_immediately_playable(tmp_path: Path) -> None:
     settings = settings_for(tmp_path)
     result = ingest(
         settings,
-        job("t-only", upload(settings, "only.dxf", unit_layer=False, room_layer=False), floor_start=5, floor_end=5),
+        job("t-only", upload(settings, "only.dxf"), floor_start=5, floor_end=5),
     )
     assert result.status == "READY"
     manifest = manifest_of(settings, "t-only")
@@ -241,13 +239,18 @@ def test_a_single_floor_upload_is_immediately_playable(tmp_path: Path) -> None:
         json.loads((CONTRACTS_DIR / "template_manifest.schema.json").read_text()),
     )
     assert manifest.tour and manifest.unit_shells and manifest.walls and manifest.wall_colliders
-    assert {"SYNTHETIC_UNITS", "AUTO_TOUR"} <= set(manifest.playable_fallbacks)
-    assert manifest.bake.status == "PENDING" and manifest.assets["lod0_glb"] is None
+    assert manifest.bake.status == "CYCLES" and manifest.assets["lod0_glb"] is None
+    assert result.bake_status == manifest.bake.status
+    assert manifest.assets["scene_glb"] == "scene.glb" and manifest.assets["walkable_html"] == "walkable_showcase.html"
     bundle = LocalArtifactStore(settings.local_storage_root).bundle_dir(TENANT, TOWER, "tpl_t-only")
     assert {p.name for p in bundle.iterdir()} >= {
         "template_manifest.json",
         "floorplan.json",
         "hitl_override_patch.json",
+        "scene.glb",
+        "walkable_showcase.html",
+        "drawing_spec.md",
+        "scene_plan.json",
     }
     assert result.manifest_path == f"tenants/{TENANT}/projects/{TOWER}/bundles/tpl_t-only/template_manifest.json"
 
@@ -267,7 +270,7 @@ def test_bake_key_ignores_slots_and_alignment_but_tracks_content(tmp_path: Path)
 def test_later_templates_inherit_the_tower_style_and_share_one_sun(tmp_path: Path) -> None:
     settings = settings_for(tmp_path, agent_provider="GEMINI_CLI")
     first_scripts = {
-        "spatial_architect": [NOOP],
+        "spatial_architect": [DRAWING_SPATIAL],
         "material_specifier": ["for t, c, p in [('floors','IfcSlab','oak_engineered'),('facade','IfcWall','warm_grey_plaster'),('ceilings','IfcCovering','matte_white_paint')]:\n    sdk.assign_material(t, c, p)"],
         "lighting_director": ["sdk.set_lighting('golden_hour', 32, 235, 3200, 1.1)"],
         "staging_specialist": [NOOP],
@@ -313,14 +316,14 @@ def test_later_templates_inherit_the_tower_style_and_share_one_sun(tmp_path: Pat
     assert rig is not None
     assert (rig.hdri_preset, rig.sun_elevation_deg, rig.sun_azimuth_deg) == ("golden_hour", 32, 235)
     assert (rig.room_light_kelvin, rig.exposure) == (5000, 0.9)
-    assert patch.camera_waypoints[0].id == "spawn" and patch.camera_waypoints[0].persona_id == "playable_fallback"
+    assert patch.camera_waypoints[0].id == "spawn" and patch.camera_waypoints[0].persona_id == "spatial_architect"
     assert all(ctx["TOWER_STYLE_CANON"]["source_template_id"] == "t-first" for _, ctx in llm.contexts)
 
 
 def test_only_the_defining_template_can_restyle_the_tower(tmp_path: Path) -> None:
     from strataiq_studio.tower.style import TowerStyleStore  # noqa: PLC0415
 
-    settings = settings_for(tmp_path, agent_provider="DISABLED")
+    settings = settings_for(tmp_path)
     ingest(settings, job("t-first", upload(settings, "a.dxf")))
     store = TowerStyleStore(LocalArtifactStore(settings.local_storage_root))
     patch = HitlOverridePatch.model_validate_json(
@@ -363,7 +366,7 @@ def test_completion_callback_targets_the_backend_with_credentials(tmp_path: Path
 
 
 def test_worker_turns_job_messages_into_callbacks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = settings_for(tmp_path, agent_provider="DISABLED")
+    settings = settings_for(tmp_path)
     captured: list[TemplateCompletion] = []
 
     async def fake_post(_settings: Settings, _job: FloorIngestJob, completion: TemplateCompletion, **_: Any) -> bool:  # noqa: ANN401
@@ -371,6 +374,7 @@ def test_worker_turns_job_messages_into_callbacks(tmp_path: Path, monkeypatch: p
         return True
 
     monkeypatch.setattr(worker, "post_completion", fake_post)
+    monkeypatch.setattr("strataiq_studio.tower.ingest.get_llm_provider", lambda _settings: ScriptedLlm(DRAWING_SCRIPTS))
     good = job("t-ok", upload(settings, "ok.dxf"))
     asyncio.run(worker.handle_job_message(good.model_dump_json(), settings))
     asyncio.run(worker.handle_job_message(job("t-missing", "missing.dxf").model_dump_json(), settings))
@@ -378,6 +382,33 @@ def test_worker_turns_job_messages_into_callbacks(tmp_path: Path, monkeypatch: p
     asyncio.run(worker.handle_job_message('{"job_type": "SOMETHING_ELSE"}', settings))
     assert [c.status for c in captured] == ["READY", "FAILED"]
     assert captured[1].error and "missing.dxf" in captured[1].error
+
+
+def test_a_missing_gemini_binary_fails_the_job_with_the_exact_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = settings_for(tmp_path, gemini_cli_bin="/nonexistent/gemini")
+    captured: list[TemplateCompletion] = []
+
+    async def fake_post(_settings: Settings, _job: FloorIngestJob, completion: TemplateCompletion, **_: Any) -> bool:  # noqa: ANN401
+        captured.append(completion)
+        return True
+
+    monkeypatch.setattr(worker, "post_completion", fake_post)
+    asyncio.run(worker.handle_job_message(job("t-x", upload(settings, "x.dxf")).model_dump_json(), settings))
+    assert captured[0].status == "FAILED"
+    assert captured[0].error and "spatial_architect" in captured[0].error and "/nonexistent/gemini" in captured[0].error
+
+
+def test_a_missing_blender_fails_the_job_instead_of_baking_without_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BLENDER_BIN", str(tmp_path / "no-blender"))
+    monkeypatch.setattr("strataiq_studio.geometry.blender_bake.BLENDER_MACOS_PATH", str(tmp_path / "no-app"))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    settings = settings_for(tmp_path)
+    with pytest.raises(PipelineExecutionError, match="headless Blender was not found"):
+        ingest(settings, job("t-nb", upload(settings, "nb.dxf")))
 
 
 def test_tower_scope_boosts_same_tower_episodes_and_tags_rules(tmp_path: Path) -> None:

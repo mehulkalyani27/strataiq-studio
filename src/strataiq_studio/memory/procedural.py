@@ -1,8 +1,6 @@
 import hashlib
 import json
-import os
 import statistics
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,6 +20,7 @@ from strataiq_studio.memory.locking import file_lock
 from strataiq_studio.memory.models import EpisodeRecord, ProceduralRule
 from strataiq_studio.memory.signature import signature_tags
 from strataiq_studio.memory.snippets import validate_snippet
+from strataiq_studio.storage.atomic import atomic_write_text
 from strataiq_studio.storage.local_store import ID_PATTERN
 
 PROCEDURAL_FILENAME = "procedural.json"
@@ -58,10 +57,9 @@ class ProceduralMemoryStore:
     def save(self, tenant_id: str, rules: list[ProceduralRule]) -> None:
         path = self._path(tenant_id)
         with file_lock(path):
-            fd, temp_name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump([rule.model_dump(mode="json") for rule in rules], handle, indent=2, sort_keys=True)
-            Path(temp_name).replace(path)
+            atomic_write_text(
+                path, json.dumps([rule.model_dump(mode="json") for rule in rules], indent=2, sort_keys=True)
+            )
 
     def get_active_procedures(
         self, tenant_id: str, persona_id: str, project_tags: list[str] | None = None

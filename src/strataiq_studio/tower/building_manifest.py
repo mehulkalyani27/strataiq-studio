@@ -29,6 +29,7 @@ class ManifestTemplate(BaseModel):
     label: str
     status: str
     bake_status: str
+    error: str | None = None
     manifest_path: str | None
     floors: list[int]
 

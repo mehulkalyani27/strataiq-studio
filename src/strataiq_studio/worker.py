@@ -3,15 +3,14 @@ import logging
 
 import redis.asyncio as redis
 
-from strataiq_studio.agents.defaults import ensure_default_patch
-from strataiq_studio.agents.models import AiDesignStatus, DesignJobContext, DesignRunResult
+from strataiq_studio.agents.models import DesignJobContext, DesignRunResult
 from strataiq_studio.agents.orchestrator import DesignOrchestrator
 from strataiq_studio.config import Settings
 from strataiq_studio.constants import FEEDBACK_QUEUE_NAME
+from strataiq_studio.errors import PipelineExecutionError
 from strataiq_studio.llm.factory import get_llm_provider
 from strataiq_studio.memory.enrichment import enrich_active_rules
 from strataiq_studio.memory.feedback import HitlFeedbackMessage, memory_engine_for, process_feedback
-from strataiq_studio.models import PipelineStage
 from strataiq_studio.observability.mlflow_tracker import MlflowRunTracker
 from strataiq_studio.tower.callback import post_completion
 from strataiq_studio.tower.ingest import run_floor_ingest
@@ -19,38 +18,21 @@ from strataiq_studio.tower.models import FloorIngestJob, TemplateCompletion
 
 logger = logging.getLogger(__name__)
 
-STAGE_ORDER: tuple[PipelineStage, ...] = (
-    PipelineStage.PARSING,
-    PipelineStage.RECONSTRUCTING,
-    PipelineStage.BAKING,
-    PipelineStage.COMPRESSING,
-    PipelineStage.READY,
-)
 
-AI_DESIGN_SUBSTEP_PARENT: PipelineStage = PipelineStage.RECONSTRUCTING
-
-
-async def run_design_step(ctx: DesignJobContext, settings: Settings) -> DesignRunResult | None:
-    """Optional, fail-safe step reported under RECONSTRUCTING; never raises into the pipeline."""
-    try:
-        llm = get_llm_provider(settings)
-        if llm is None:
-            return None
-        orchestrator = DesignOrchestrator(
-            llm,
-            tracker=MlflowRunTracker(settings.mlflow_tracking_uri, settings.mlflow_experiment_name, ctx.job_dir),
-            memory=memory_engine_for(settings),
-            self_learning_enabled=settings.self_learning_enabled,
-        )
-        return await orchestrator.run(ctx)
-    except Exception as error:  # noqa: BLE001
-        logger.warning("design step failed, using default patch: %s", error)
-        ensure_default_patch(ctx.job_dir)
-        return DesignRunResult(
-            status=AiDesignStatus.FALLBACK_DEFAULTS, provider=settings.agent_provider, error=str(error)
-        )
+async def run_design_step(ctx: DesignJobContext, settings: Settings) -> DesignRunResult:
+    llm = get_llm_provider(settings)
+    if llm is None:
+        raise PipelineExecutionError("ai-design", "AGENT_PROVIDER is DISABLED; the design stage needs an LLM provider")
+    orchestrator = DesignOrchestrator(
+        llm,
+        tracker=MlflowRunTracker(settings.mlflow_tracking_uri, settings.mlflow_experiment_name),
+        memory=memory_engine_for(settings),
+        self_learning_enabled=settings.self_learning_enabled,
+    )
+    return await orchestrator.run(ctx)
 
 
+MAX_ERROR_CHARS = 2000
 BLOCKING_POP_TIMEOUT_SECS = 5
 SOCKET_TIMEOUT_MARGIN_SECS = 5
 
@@ -93,8 +75,8 @@ async def handle_job_message(payload: str, settings: Settings) -> None:
     try:
         completion = await run_floor_ingest(job, settings)
     except Exception as error:  # noqa: BLE001
-        logger.warning("floor ingest %s failed: %s", job.job_id, error)
-        completion = TemplateCompletion(status="FAILED", error=str(error)[:500])
+        logger.exception("floor ingest %s failed", job.job_id)
+        completion = TemplateCompletion(status="FAILED", error=f"{type(error).__name__}: {error}"[:MAX_ERROR_CHARS])
     await post_completion(settings, job, completion)
 
 
