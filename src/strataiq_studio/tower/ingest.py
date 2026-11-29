@@ -88,7 +88,7 @@ async def _design(  # noqa: PLR0913, PLR0917
     provider = llm if llm is not None else get_llm_provider(settings)
     if provider is None:
         raise PipelineExecutionError(
-            "design", "AGENT_PROVIDER is DISABLED; the design stage needs GEMINI_CLI, an API provider or LOCAL_VLLM"
+            "design", "AGENT_PROVIDER is DISABLED; the design stage needs CLAUDE_CLI (or LOCAL_VLLM once implemented)"
         )
     brief = f"{job.design_vibe or DEFAULT_VIBE}. Template: {job.label or f'floors {job.floor_start}-{job.floor_end}'}."
     ctx = DesignJobContext(

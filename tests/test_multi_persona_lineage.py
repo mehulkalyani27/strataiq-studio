@@ -21,7 +21,7 @@ PERSONA_IDS = {"spatial_architect", "material_specifier", "lighting_director", "
 def make_ctx(job_dir: Path, tenant_id: str = "tenant-a") -> DesignJobContext:
     return DesignJobContext(
         job_id="job-1", tenant_id=tenant_id, project_id="proj-1", job_dir=job_dir,
-        brief="Warm modern apartment", source_drawing_sha256="a" * 64, policy_snapshot={"agent_provider": "GEMINI_CLI"},
+        brief="Warm modern apartment", source_drawing_sha256="a" * 64, policy_snapshot={"agent_provider": "CLAUDE_CLI"},
     )  # fmt: skip
 
 
@@ -71,7 +71,7 @@ def test_lineage_hashes_are_content_addressed(job_dir: Path) -> None:
     assert lineage["inputs"]["canonical_floorplan_sha256"] == sha256_json(
         json.loads((job_dir / "floorplan.json").read_text())
     )
-    assert lineage["inputs"]["policy_snapshot_sha256"] == sha256_json({"agent_provider": "GEMINI_CLI"})
+    assert lineage["inputs"]["policy_snapshot_sha256"] == sha256_json({"agent_provider": "CLAUDE_CLI"})
     assert lineage["outputs"]["hitl_override_patch_sha256"] == patch_design_sha256(patch)
     assert lineage["outputs"]["compiled_glb_sha256"] is None
     assert lineage["human_signoff"] == {"approved": False, "operator_id": None, "human_override_diff_sha256": None}
@@ -80,7 +80,7 @@ def test_lineage_hashes_are_content_addressed(job_dir: Path) -> None:
     assert len(scripted) == 4
     for step in scripted:
         assert hashlib.sha256(step["code_script_text"].encode()).hexdigest() == step["code_script_sha256"]
-        assert step["provider"] == "GEMINI_CLI"
+        assert step["provider"] == "CLAUDE_CLI"
         assert step["sdk_calls_count"] >= 1
     assert {s["persona_id"] for s in lineage["agent_steps"]} == PERSONA_IDS
     assert patch.ai_design_audit is not None

@@ -46,7 +46,7 @@ TENANT, TOWER = "tenant-a", "tower-1"
 
 
 def settings_for(tmp_path: Path, **kwargs: Any) -> Settings:  # noqa: ANN401
-    kwargs.setdefault("agent_provider", "GEMINI_CLI")
+    kwargs.setdefault("agent_provider", "CLAUDE_CLI")
     return Settings(
         _env_file=None,
         local_storage_root=tmp_path / "storage",
@@ -268,7 +268,7 @@ def test_bake_key_ignores_slots_and_alignment_but_tracks_content(tmp_path: Path)
 
 
 def test_later_templates_inherit_the_tower_style_and_share_one_sun(tmp_path: Path) -> None:
-    settings = settings_for(tmp_path, agent_provider="GEMINI_CLI")
+    settings = settings_for(tmp_path, agent_provider="CLAUDE_CLI")
     first_scripts = {
         "spatial_architect": [DRAWING_SPATIAL],
         "material_specifier": ["for t, c, p in [('floors','IfcSlab','oak_engineered'),('facade','IfcWall','warm_grey_plaster'),('ceilings','IfcCovering','matte_white_paint')]:\n    sdk.assign_material(t, c, p)"],
@@ -384,10 +384,10 @@ def test_worker_turns_job_messages_into_callbacks(tmp_path: Path, monkeypatch: p
     assert captured[1].error and "missing.dxf" in captured[1].error
 
 
-def test_a_missing_gemini_binary_fails_the_job_with_the_exact_cause(
+def test_a_missing_claude_binary_fails_the_job_with_the_exact_cause(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings = settings_for(tmp_path, gemini_cli_bin="/nonexistent/gemini")
+    settings = settings_for(tmp_path, claude_cli_bin="/nonexistent/claude")
     captured: list[TemplateCompletion] = []
 
     async def fake_post(_settings: Settings, _job: FloorIngestJob, completion: TemplateCompletion, **_: Any) -> bool:  # noqa: ANN401
@@ -397,7 +397,7 @@ def test_a_missing_gemini_binary_fails_the_job_with_the_exact_cause(
     monkeypatch.setattr(worker, "post_completion", fake_post)
     asyncio.run(worker.handle_job_message(job("t-x", upload(settings, "x.dxf")).model_dump_json(), settings))
     assert captured[0].status == "FAILED"
-    assert captured[0].error and "spatial_architect" in captured[0].error and "/nonexistent/gemini" in captured[0].error
+    assert captured[0].error and "spatial_architect" in captured[0].error and "/nonexistent/claude" in captured[0].error
 
 
 def test_a_missing_blender_fails_the_job_instead_of_baking_without_it(
