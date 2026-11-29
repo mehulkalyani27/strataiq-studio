@@ -1,0 +1,142 @@
+[
+  {
+    "rig": {
+      "hdri_preset": "golden_hour",
+      "sun_elevation_deg": 32.0,
+      "sun_azimuth_deg": 235.0,
+      "room_light_kelvin": 3200,
+      "exposure": 1.1
+    },
+    "mood": "GOLDEN_HOUR",
+    "sun": {
+      "direction": [
+        -0.69468,
+        0.529919,
+        0.48642
+      ],
+      "color": "#ffe7d3",
+      "intensity": 2.2222
+    },
+    "sky": {
+      "background": "#f7d6a8",
+      "hemisphere_sky": "#f8d3a2",
+      "hemisphere_ground": "#b9a58c",
+      "hemisphere_intensity": 0.5,
+      "environment_intensity": 0.55
+    },
+    "exposure": 1.1,
+    "room_color": "#ffb87b"
+  },
+  {
+    "rig": {
+      "hdri_preset": "clear_noon",
+      "sun_elevation_deg": 78.0,
+      "sun_azimuth_deg": 180.0,
+      "room_light_kelvin": 5600,
+      "exposure": 1.0
+    },
+    "mood": "NEUTRAL",
+    "sun": {
+      "direction": [
+        0.0,
+        0.978148,
+        0.207912
+      ],
+      "color": "#fffefa",
+      "intensity": 3.6277
+    },
+    "sky": {
+      "background": "#dbe9fb",
+      "hemisphere_sky": "#cfe3ff",
+      "hemisphere_ground": "#cfc7b8",
+      "hemisphere_intensity": 0.55,
+      "environment_intensity": 0.7
+    },
+    "exposure": 1.0,
+    "room_color": "#ffefe1"
+  },
+  {
+    "rig": {
+      "hdri_preset": "overcast_day",
+      "sun_elevation_deg": 40.0,
+      "sun_azimuth_deg": 200.0,
+      "room_light_kelvin": 6500,
+      "exposure": 0.9
+    },
+    "mood": "COOL",
+    "sun": {
+      "direction": [
+        -0.262003,
+        0.642788,
+        0.719846
+      ],
+      "color": "#ffefe0",
+      "intensity": 0.6142
+    },
+    "sky": {
+      "background": "#d9e2ee",
+      "hemisphere_sky": "#ccd8e8",
+      "hemisphere_ground": "#bdb8ae",
+      "hemisphere_intensity": 0.85,
+      "environment_intensity": 0.8
+    },
+    "exposure": 0.9,
+    "room_color": "#fffefa"
+  },
+  {
+    "rig": {
+      "hdri_preset": "studio_soft",
+      "sun_elevation_deg": 45.0,
+      "sun_azimuth_deg": 215.0,
+      "room_light_kelvin": 3500,
+      "exposure": 1.0
+    },
+    "mood": "WARM",
+    "sun": {
+      "direction": [
+        -0.40558,
+        0.707107,
+        0.579228
+      ],
+      "color": "#fff3e8",
+      "intensity": 1.8135
+    },
+    "sky": {
+      "background": "#f1ede8",
+      "hemisphere_sky": "#e5e4e5",
+      "hemisphere_ground": "#d8d2c6",
+      "hemisphere_intensity": 0.6,
+      "environment_intensity": 0.65
+    },
+    "exposure": 1.0,
+    "room_color": "#ffc18d"
+  },
+  {
+    "rig": {
+      "hdri_preset": "clear_noon",
+      "sun_elevation_deg": 5.0,
+      "sun_azimuth_deg": 90.0,
+      "room_light_kelvin": 2200,
+      "exposure": 2.0
+    },
+    "mood": "NEUTRAL",
+    "sun": {
+      "direction": [
+        0.996195,
+        0.087156,
+        -0.0
+      ],
+      "color": "#ffb779",
+      "intensity": 1.4965
+    },
+    "sky": {
+      "background": "#dbe9fb",
+      "hemisphere_sky": "#cfe3ff",
+      "hemisphere_ground": "#cfc7b8",
+      "hemisphere_intensity": 0.55,
+      "environment_intensity": 0.7
+    },
+    "exposure": 2.0,
+    "room_color": "#ff9227"
+  }
+]

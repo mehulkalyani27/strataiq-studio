@@ -23,7 +23,7 @@ PICK_PBR = PbrSpec("#ffffff", 1.0, 0.0, 0.0)
 
 @dataclass
 class CompiledScene:
-    """Unbaked geometry with PBR materials: lighting is applied afterwards by the Blender bake, never here."""
+    """Geometry with PBR materials and per-face normals; lighting is resolved separately and applied by the viewers."""
 
     glb: bytes
     mesh_names: list[str]
@@ -158,11 +158,12 @@ def compile_scene(spec: DrawingSpec, plan: GeometryPlan, patch: HitlOverridePatc
 
     scene = trimesh.Scene()
     for name, mesh, pbr in parts:
+        mesh.unmerge_vertices()
         _apply_material(mesh, PICK_PBR if name.startswith(PICK_PREFIX) else pbr)
         scene.add_geometry(mesh, node_name=name, geom_name=name)
     low, high = scene.bounds
     return CompiledScene(
-        glb=bytes(scene.export(file_type="glb")),
+        glb=bytes(scene.export(file_type="glb", include_normals=True)),
         mesh_names=[name for name, _, _ in parts],
         triangle_count=sum(len(mesh.faces) for _, mesh, _ in parts),
         pick_shells=pick_shells,

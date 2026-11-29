@@ -1,8 +1,9 @@
 import {
-  AmbientLight, Box3, Color, Fog, Group, MathUtils, Mesh, MeshBasicMaterial, PerspectiveCamera,
-  DoubleSide, Raycaster, Scene, Vector2, Vector3, WebGLRenderer,
+  DoubleSide, Group, MathUtils, Mesh, MeshBasicMaterial, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3,
+  WebGLRenderer,
 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { createLighting } from './lighting.js'
 
 const EYE_HEIGHT = 1.65
 const RADIUS = 0.25
@@ -11,15 +12,11 @@ const KEY_SPEED = 2.2
 const LOOK_SPEED = 0.0042
 const DRAG_THRESHOLD = 6
 const FLY_SECONDS = 1.1
-const MOODS = {
-  NEUTRAL: { bg: '#e7e5e0', exposure: 1.0 },
-  WARM: { bg: '#f2e3cc', exposure: 1.04 },
-  COOL: { bg: '#dbe7ee', exposure: 0.98 },
-  GOLDEN_HOUR: { bg: '#f4d8ae', exposure: 1.06 },
-}
+const GLASS_OPACITY = 0.28
+const SHADOWED = ['wall_', 'floor_', 'ceiling_', 'furn_']
 
 const data = JSON.parse(document.getElementById('strataiq-data').textContent)
-const { manifest, config, floors } = data
+const { manifest, config, floors, lighting: lightingSpec } = data
 const $ = (id) => document.getElementById(id)
 const say = (type, detail = {}) => {
   try { window.parent.postMessage({ source: 'strataiq', type, ...detail }, '*') } catch { /* standalone */ }
@@ -34,10 +31,6 @@ const el = (tag, className, text) => {
 const renderer = new WebGLRenderer({ antialias: true, canvas: $('view') })
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
 const scene = new Scene()
-const mood = MOODS[config.ambient_mood] ?? MOODS.NEUTRAL
-scene.background = new Color(mood.bg)
-scene.fog = new Fog(mood.bg, 25, 80)
-scene.add(new AmbientLight(0xffffff, 1))
 const camera = new PerspectiveCamera(70, 1, 0.05, 200)
 camera.rotation.order = 'YXZ'
 
@@ -45,6 +38,11 @@ const state = {
   floor: floors[0]?.id ?? 'floor-1', yaw: manifest.spawn.yaw, pitch: 0,
   pos: new Vector3(manifest.spawn.x, 0, manifest.spawn.z), target: null, fly: null, keys: new Set(),
 }
+const lighting = createLighting(renderer, scene, camera, lightingSpec, (text) => {
+  const note = $('quality')
+  note.textContent = text
+  note.hidden = text === ''
+})
 const floorGroups = new Map()
 const pickables = []
 let hoverUnit = null
@@ -54,6 +52,7 @@ function elevationOf(id) { return floors.find((f) => f.id === id)?.elevation_m ?
 function resize() {
   const { clientWidth: w, clientHeight: h } = document.body
   renderer.setSize(w, h, false)
+  lighting.resize(w, h)
   camera.aspect = w / h
   camera.updateProjectionMatrix()
 }
@@ -98,6 +97,7 @@ function applyCamera() {
 function setFloor(id) {
   if (!floorGroups.has(id)) return
   state.floor = id
+  lighting.setFloorElevation(elevationOf(id))
   for (const [key, group] of floorGroups) group.visible = key === id
   for (const button of document.querySelectorAll('[data-floor]')) {
     button.setAttribute('aria-pressed', String(button.dataset.floor === id))
@@ -261,12 +261,17 @@ new GLTFLoader().parse(decode(data.glb_base64), '', (gltf) => {
       if (name.startsWith('pick_')) {
         const localId = name.slice(5)
         node.userData.localId = localId
-        node.material = new MeshBasicMaterial({ color: accents.get(localId) ?? '#9c7a3a', transparent: true, opacity: 0.0, depthWrite: false, side: DoubleSide })
+        node.material = new MeshBasicMaterial({ color: accents.get(localId) ?? '#9c7a3a', transparent: true, opacity: 0.18, depthWrite: false, side: DoubleSide })
+        node.visible = false
         pickables.push(node)
         return
       }
-      const glass = name.startsWith('glass_')
-      node.material = new MeshBasicMaterial({ vertexColors: true, transparent: glass, opacity: glass ? 0.3 : 1, depthWrite: !glass })
+      if (name.startsWith('glass_')) {
+        Object.assign(node.material, { transparent: true, opacity: GLASS_OPACITY, depthWrite: false, roughness: 0.05 })
+      } else if (SHADOWED.some((prefix) => name.startsWith(prefix))) {
+        node.castShadow = true
+        node.receiveShadow = true
+      }
       if (name.startsWith('floor_')) group.userData.floors.push(node)
     })
     scene.add(group)
@@ -287,8 +292,8 @@ renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.1, (now - last) / 1000)
   last = now
   update(dt)
-  for (const m of pickables) m.material.opacity = m.userData.localId === hoverUnit ? 0.18 : 0
-  renderer.render(scene, camera)
+  for (const m of pickables) m.visible = m.userData.localId === hoverUnit
+  lighting.render(dt)
 })
 
 window.StrataIQ = {

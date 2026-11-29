@@ -14,7 +14,6 @@ from strataiq_studio.config import Settings
 from strataiq_studio.constants import CONTRACTS_DIR
 from strataiq_studio.errors import (
     DrawingParseError,
-    PipelineExecutionError,
     PreflightFailedError,
     UnsupportedSourceFormatError,
 )
@@ -239,7 +238,8 @@ def test_a_single_floor_upload_is_immediately_playable(tmp_path: Path) -> None:
         json.loads((CONTRACTS_DIR / "template_manifest.schema.json").read_text()),
     )
     assert manifest.tour and manifest.unit_shells and manifest.walls and manifest.wall_colliders
-    assert manifest.bake.status == "CYCLES" and manifest.assets["lod0_glb"] is None
+    assert manifest.bake.status == "REALTIME" and "lod0_glb" not in manifest.assets
+    assert manifest.lighting.sun.intensity > 0 and manifest.lighting.interior_lights
     assert result.bake_status == manifest.bake.status
     assert manifest.assets["scene_glb"] == "scene.glb" and manifest.assets["walkable_html"] == "walkable_showcase.html"
     bundle = LocalArtifactStore(settings.local_storage_root).bundle_dir(TENANT, TOWER, "tpl_t-only")
@@ -398,17 +398,6 @@ def test_a_missing_claude_binary_fails_the_job_with_the_exact_cause(
     asyncio.run(worker.handle_job_message(job("t-x", upload(settings, "x.dxf")).model_dump_json(), settings))
     assert captured[0].status == "FAILED"
     assert captured[0].error and "spatial_architect" in captured[0].error and "/nonexistent/claude" in captured[0].error
-
-
-def test_a_missing_blender_fails_the_job_instead_of_baking_without_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("BLENDER_BIN", str(tmp_path / "no-blender"))
-    monkeypatch.setattr("strataiq_studio.geometry.blender_bake.BLENDER_MACOS_PATH", str(tmp_path / "no-app"))
-    monkeypatch.setenv("PATH", str(tmp_path))
-    settings = settings_for(tmp_path)
-    with pytest.raises(PipelineExecutionError, match="headless Blender was not found"):
-        ingest(settings, job("t-nb", upload(settings, "nb.dxf")))
 
 
 def test_tower_scope_boosts_same_tower_episodes_and_tags_rules(tmp_path: Path) -> None:

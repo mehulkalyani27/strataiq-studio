@@ -185,7 +185,8 @@ async def run_floor_ingest(
         alignment=alignment,
         design_vibe=job.design_vibe,
         bake=BakeState(status=showcase.bake_status, input_sha256=bake_input, ceiling_height_m=ceiling),
-        assets={"lod0_glb": None, "lod1_glb": None, "lightmap_ktx2": None, "lightmap_png": None, **showcase.assets},
+        lighting=showcase.lighting,
+        assets=showcase.assets,
     )
     version = template_version(job.template_id)
     store.write_bundle_file(
