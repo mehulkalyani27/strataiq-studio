@@ -17,6 +17,7 @@ BLENDER_HEADLESS_ARGS: Final[tuple[str, ...]] = (
 API_INFERENCE_TIMEOUT_SECS: Final[int] = 10
 LOCAL_VLLM_COLD_START_TTL_SECS: Final[int] = 600
 FLOORPLAN_FILENAME: Final[str] = "floorplan.json"
+DRAWING_SPEC_FILENAME: Final[str] = "drawing_spec.md"
 HITL_PATCH_FILENAME: Final[str] = "hitl_override_patch.json"
 JOB_DIR_ENV_VAR: Final[str] = "STRATAIQ_JOB_DIR"
 SAFE_SUN_ELEVATION_DEG: Final[tuple[float, float]] = (0.0, 90.0)

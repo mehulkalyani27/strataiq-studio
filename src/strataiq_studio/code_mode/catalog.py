@@ -89,3 +89,36 @@ def list_assets(room_type: str | None = None) -> list[StagingAssetSpec]:
 def room_type_of(room_name: str) -> str:
     lowered = room_name.lower()
     return next((room_type for keyword, room_type in _ROOM_TYPE_KEYWORDS if keyword in lowered), "other")
+
+
+@dataclass(frozen=True)
+class PbrSpec:
+    base_color: str
+    roughness: float
+    metallic: float = 0.0
+    alpha: float = 1.0
+
+
+PBR_BY_PRESET: Final[dict[str, PbrSpec]] = {
+    "matte_white_paint": PbrSpec("#f1ede4", 0.9),
+    "warm_grey_plaster": PbrSpec("#c9c1b2", 0.85),
+    "oak_engineered": PbrSpec("#b88a58", 0.55),
+    "polished_concrete": PbrSpec("#aaa59b", 0.35),
+    "vitrified_tile_beige": PbrSpec("#d8c9ac", 0.3),
+    "clear_glass": PbrSpec("#cfe4ea", 0.05, 0.0, 0.25),
+    "frosted_glass": PbrSpec("#e6eef0", 0.35, 0.0, 0.45),
+    "reflecting_water": PbrSpec("#8fb0b8", 0.05, 0.1, 0.8),
+}
+DEFAULT_WALL_PBR: Final = PbrSpec("#e9e4d8", 0.9)
+DEFAULT_FLOOR_PBR: Final = PbrSpec("#c8b79a", 0.6)
+DEFAULT_CEILING_PBR: Final = PbrSpec("#f4f1ea", 0.95)
+GLASS_PBR: Final = PbrSpec("#cfe4ea", 0.05, 0.0, 0.25)
+FURNITURE_PBR: Final = PbrSpec("#8a7f6e", 0.8)
+STAGING_HEIGHTS_M: Final[dict[str, float]] = {
+    "sofa_3_seater": 0.8,
+    "coffee_table": 0.4,
+    "bed_queen": 0.55,
+    "wardrobe_2_door": 2.0,
+    "dining_table_4": 0.75,
+    "tv_unit": 0.5,
+}

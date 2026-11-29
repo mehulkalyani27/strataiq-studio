@@ -25,6 +25,17 @@ SDK_SIGNATURES: Final[dict[str, str]] = {
     ),
     "place_asset": "sdk.place_asset(room_id: str, asset_id: str, x: float, z: float, rotation_deg: float) -> dict",
     "set_camera_tour": "sdk.set_camera_tour(spawn_xyz: list[float], waypoints: list[dict]) -> dict",
+    "get_drawing": "sdk.get_drawing() -> dict  # measured facts from DRAWING_SPEC_MD",
+    "configure_geometry": (
+        "sdk.configure_geometry(wall_height_m: float, door_height_m: float, window_sill_m: float, "
+        "window_head_m: float, ceiling_enabled: bool = True) -> dict"
+    ),
+    "set_viewer_experience": (
+        "sdk.set_viewer_experience(config: dict) -> dict  # {welcome:{title,subtitle,body}, "
+        "tour_stops:[{id,label,narration,room_id}], unit_hotspots:[{local_id,title,blurb,accent_hex}], "
+        "room_labels:{room_id:label}}; plain text only, no markup"
+    ),
+    "set_ambient_mood": "sdk.set_ambient_mood(mood: str) -> dict  # NEUTRAL | WARM | COOL | GOLDEN_HOUR",
 }
 
 COMMON_RULES: Final = """Reply with ONE short Python script inside a ```python fenced block and nothing else.
@@ -52,10 +63,15 @@ PERSONAS: Final[tuple[PersonaSpec, ...]] = (
     PersonaSpec(
         SPATIAL_ARCHITECT,
         "Spatial & Sightline Architect",
-        frozenset({"get_scene_summary", "set_camera_tour"}),
+        frozenset(
+            {"get_scene_summary", "get_drawing", "configure_geometry", "set_camera_tour", "set_viewer_experience"}
+        ),
         "Pick the entry spawn (eye height y=1.6, inside the entry or living room) and 3 to 6 tour waypoints "
         "ordered for strong room-to-room sightlines. Each waypoint is {id, label, position_xyz, look_at_xyz}. "
-        "Call sdk.set_camera_tour exactly once.",
+        "Call sdk.set_camera_tour exactly once. When DRAWING_SPEC_MD is present also call sdk.configure_geometry "
+        "(wall height from the drawing, door 2.1, window sill 0.9 and head 2.1 unless the drawing says otherwise) "
+        "and sdk.set_viewer_experience once: a welcome plaque, one tour stop per main room using real room ids "
+        "from get_drawing(), and a hotspot per unit using its real unit id. Keep text short and plain.",
     ),
     PersonaSpec(
         MATERIAL_SPECIFIER,
@@ -68,8 +84,9 @@ PERSONAS: Final[tuple[PersonaSpec, ...]] = (
     PersonaSpec(
         LIGHTING_DIRECTOR,
         "Architectural Lighting Director",
-        frozenset({"get_scene_summary", "set_lighting"}),
-        "Set one lighting rig tuned for Cycles global-illumination baking with sdk.set_lighting. "
+        frozenset({"get_scene_summary", "set_lighting", "set_ambient_mood"}),
+        "Also call sdk.set_ambient_mood once to match the rig (WARM for low kelvin, COOL for high, GOLDEN_HOUR for "
+        "low sun). Set one lighting rig tuned for Cycles global-illumination baking with sdk.set_lighting. "
         "Valid hdri_preset: studio_soft, overcast_day, golden_hour, clear_noon. Ranges: sun_elevation_deg 0-90, "
         "sun_azimuth_deg 0-360, room_light_kelvin 1800-12000, exposure 0.1-4. "
         "Follow PROCEDURAL_PLAYBOOK_RULES when present.",

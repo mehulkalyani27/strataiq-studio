@@ -43,6 +43,7 @@ class AgentStepRecord(BaseModel):
     ast_valid: bool
     success: bool
     error: str | None = None
+    scene_plan: dict[str, Any] | None = None
     duration_ms: int
     prompt_tokens: int | None = None
     completion_tokens: int | None = None

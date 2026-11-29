@@ -119,3 +119,4 @@ class TemplateCompletion(BaseModel):
     unit_shells: list[dict[str, Any]] = Field(default_factory=list)
     playable_fallbacks: list[str] = Field(default_factory=list)
     bake_input_sha256: str | None = None
+    bake_status: str | None = None

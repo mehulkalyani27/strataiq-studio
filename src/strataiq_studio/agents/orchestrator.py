@@ -4,6 +4,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from strataiq_studio.agents import personas as persona_defs
@@ -23,12 +24,15 @@ from strataiq_studio.code_mode.sandbox import CodeModeSandbox, hash_script
 from strataiq_studio.code_mode.sdk import MUTATING_METHODS, StrataSceneSDK
 from strataiq_studio.constants import (
     CODE_SCRIPTS_DIRNAME,
+    DRAWING_SPEC_FILENAME,
     FLOORPLAN_FILENAME,
     LINEAGE_FILENAME,
     MAX_RECOVERY_PASSES,
     MAX_REFINEMENT_PASSES,
 )
 from strataiq_studio.contracts import validate_against_contract
+from strataiq_studio.geometry.scene_plan import build_scene_plan, write_scene_plan
+from strataiq_studio.ingestion.spec_models import DrawingSpec
 from strataiq_studio.lineage.tracker import (
     LineageGraphBuilder,
     patch_design_sha256,
@@ -51,6 +55,19 @@ PERSONAS_BY_ID = {persona.persona_id: persona for persona in persona_defs.PERSON
 REFINE_NODE = "refine"
 
 
+MAX_DRAWING_MARKDOWN_CHARS = 12000
+
+
+def _load_drawing(job_dir: Path, raw_floorplan: dict[str, Any]) -> DrawingSpec | None:
+    raw = raw_floorplan.get("drawing_spec")
+    return DrawingSpec.model_validate(raw) if isinstance(raw, dict) else None
+
+
+def _read_drawing_markdown(job_dir: Path) -> str:
+    path = job_dir / DRAWING_SPEC_FILENAME
+    return path.read_text(encoding="utf-8")[:MAX_DRAWING_MARKDOWN_CHARS] if path.exists() else ""
+
+
 @dataclass
 class RunState:
     ctx: DesignJobContext
@@ -62,6 +79,7 @@ class RunState:
     recall: MemoryRecall
     scene_summary: dict[str, Any]
     parent_run_id: str | None = None
+    drawing_markdown: str = ""
     steps: list[AgentStepRecord] = field(default_factory=list)
     step_counter: int = 0
     refine_count: int = 0
@@ -112,6 +130,8 @@ def _build_context(
             {"asset_id": a.asset_id, "width_m": a.width_m, "depth_m": a.depth_m, "room_types": sorted(a.room_types)}
             for a in catalog.list_assets()
         ]
+    if state.drawing_markdown:
+        context["DRAWING_SPEC_MD"] = state.drawing_markdown
     context.update(MemoryEngine.persona_context(persona.persona_id, state.recall))
     context["TOWER_STYLE_CANON"] = state.ctx.tower_style or {}
     if feedback:
@@ -319,7 +339,8 @@ class DesignOrchestrator:
         raw_floorplan = json.loads((ctx.job_dir / FLOORPLAN_FILENAME).read_text(encoding="utf-8"))
         validate_against_contract("floorplan", raw_floorplan)
         floorplan = FloorPlan.model_validate(raw_floorplan)
-        sdk = StrataSceneSDK(floorplan)
+        drawing = _load_drawing(ctx.job_dir, raw_floorplan)
+        sdk = StrataSceneSDK(floorplan, drawing=drawing)
         seed_tower_style(sdk, ctx.tower_style, ctx.seed_camera)
         signature = extract_signature(floorplan)
         recall = (
@@ -331,6 +352,7 @@ class DesignOrchestrator:
         state = RunState(
             ctx=ctx, floorplan=floorplan, sdk=sdk, llm=self._llm, sandbox=self._sandbox, tracker=self._tracker,
             recall=recall, scene_summary=sdk.get_scene_summary(), parent_run_id=run_id,
+            drawing_markdown=_read_drawing_markdown(ctx.job_dir),
         )  # fmt: skip
         await _build_graph().run(persona_defs.PERSONAS[0].persona_id, state)
         critic = state.critic
@@ -379,6 +401,13 @@ class DesignOrchestrator:
         )
         final_patch = design_patch.model_copy(update={"ai_design_audit": audit})
         patch_path = write_patch(ctx.job_dir, final_patch)
+        scene_plan = (
+            build_scene_plan(drawing, sdk.geometry, final_patch, sdk.viewer_config, sdk.ambient_mood)
+            if drawing
+            else None
+        )
+        if scene_plan is not None:
+            write_scene_plan(ctx.job_dir, scene_plan)
         write_lineage(ctx.job_dir, document)
         scripts_dir = self._write_scripts(ctx, state.steps)
         self._record_episode(ctx, signature, final_patch, critic, state, document)
@@ -396,6 +425,7 @@ class DesignOrchestrator:
             lineage_id=document["lineage_id"],
             lineage_sha256=document["lineage_sha256"],
             mlflow_run_id=run_id,
+            scene_plan=scene_plan,
         )
 
     def _record_episode(  # noqa: PLR0913, PLR0917

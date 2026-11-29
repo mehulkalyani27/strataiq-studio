@@ -7,9 +7,18 @@ from strataiq_studio.agents.defaults import ensure_default_patch
 from strataiq_studio.agents.models import DesignJobContext
 from strataiq_studio.agents.orchestrator import DesignOrchestrator
 from strataiq_studio.config import Settings
-from strataiq_studio.constants import FLOORPLAN_FILENAME, HITL_PATCH_FILENAME, LINEAGE_FILENAME, SLAB_THICKNESS_M
+from strataiq_studio.constants import (
+    DRAWING_SPEC_FILENAME,
+    FLOORPLAN_FILENAME,
+    HITL_PATCH_FILENAME,
+    LINEAGE_FILENAME,
+    SLAB_THICKNESS_M,
+)
 from strataiq_studio.contracts import validate_against_contract
 from strataiq_studio.errors import UnsupportedSourceFormatError
+from strataiq_studio.geometry.scene_plan import SCENE_PLAN_FILENAME
+from strataiq_studio.ingestion.drawing_spec import build_drawing_spec, render_markdown
+from strataiq_studio.ingestion.dwg_dxf_to_markdown import spec_twin_sha256
 from strataiq_studio.ingestion.dxf_parser import parse_dxf
 from strataiq_studio.ingestion.source_format import SourceFormat, detect_source_format
 from strataiq_studio.lineage.tracker import sha256_file, sha256_json
@@ -29,6 +38,7 @@ from strataiq_studio.tower.models import (
     TemplateManifest,
 )
 from strataiq_studio.tower.playable import PlayableGeometry, build_playable
+from strataiq_studio.tower.showcase import build_showcase
 from strataiq_studio.tower.style import TowerStyleCanon, TowerStyleStore
 
 logger = logging.getLogger(__name__)
@@ -155,16 +165,22 @@ async def run_floor_ingest(
     job_dir.mkdir(parents=True, exist_ok=True)
     plan_payload = plan.model_dump(mode="json")
     validate_against_contract("floorplan", plan_payload)
-    (job_dir / FLOORPLAN_FILENAME).write_text(json.dumps(plan_payload, indent=2), encoding="utf-8")
+    source_sha = sha256_file(upload)
+    spec = build_drawing_spec(drawing, rebased, filename=job.upload_filename, sha256=source_sha, file_format="DXF")
+    twin_payload = {**plan_payload, "drawing_spec": spec.as_dict()}
+    validate_against_contract("floorplan", twin_payload)
+    (job_dir / FLOORPLAN_FILENAME).write_text(json.dumps(twin_payload, indent=2), encoding="utf-8")
+    (job_dir / DRAWING_SPEC_FILENAME).write_text(render_markdown(spec, spec_twin_sha256(spec)), encoding="utf-8")
 
     style_store = TowerStyleStore(store)
     canon = style_store.load(job.tenant_id, job.tower_id)
-    patch = await _design(job, settings, job_dir, sha256_file(upload), canon, play, llm)
+    patch = await _design(job, settings, job_dir, source_sha, canon, play, llm)
     style_store.adopt_if_absent(job.tenant_id, job.tower_id, job.template_id, patch)
 
     bake_input = sha256_json(
         {"floorplan": sha256_json(plan_payload), "patch": render_patch_payload(patch), "ceiling_height_m": ceiling}
     )
+    showcase = build_showcase(job, spec, patch, job_dir, ceiling)
     manifest = TemplateManifest(
         template_id=job.template_id,
         datum_source=rebased.datum_source,
@@ -185,8 +201,8 @@ async def run_floor_ingest(
         alignment=alignment,
         playable_fallbacks=sorted({*play.fallbacks, *drawing.notes}),
         design_vibe=job.design_vibe,
-        bake=BakeState(status="PENDING", input_sha256=bake_input, ceiling_height_m=ceiling),
-        assets={"lod0_glb": None, "lod1_glb": None, "lightmap_ktx2": None, "lightmap_png": None},
+        bake=BakeState(status=showcase.bake_status, input_sha256=bake_input, ceiling_height_m=ceiling),
+        assets={"lod0_glb": None, "lod1_glb": None, "lightmap_ktx2": None, "lightmap_png": None, **showcase.assets},
     )
     version = template_version(job.template_id)
     store.write_bundle_file(
@@ -195,9 +211,11 @@ async def run_floor_ingest(
     store.write_bundle_file(
         job.tenant_id, job.tower_id, version, FLOORPLAN_FILENAME, (job_dir / FLOORPLAN_FILENAME).read_bytes()
     )
-    for name in (HITL_PATCH_FILENAME, LINEAGE_FILENAME):
+    for name in (HITL_PATCH_FILENAME, LINEAGE_FILENAME, SCENE_PLAN_FILENAME, DRAWING_SPEC_FILENAME):
         if (job_dir / name).is_file():
             store.copy_into_bundle(job.tenant_id, job.tower_id, version, job_dir / name)
+    for generated in showcase.files:
+        store.copy_into_bundle(job.tenant_id, job.tower_id, version, generated)
     relative = f"tenants/{job.tenant_id}/projects/{job.tower_id}/bundles/{version}/{MANIFEST_FILENAME}"
     return TemplateCompletion(
         status="READY",
@@ -216,4 +234,5 @@ async def run_floor_ingest(
         ],
         playable_fallbacks=manifest.playable_fallbacks,
         bake_input_sha256=bake_input,
+        bake_status=showcase.bake_status,
     )

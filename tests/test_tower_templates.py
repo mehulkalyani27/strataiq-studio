@@ -242,12 +242,18 @@ def test_a_single_floor_upload_is_immediately_playable(tmp_path: Path) -> None:
     )
     assert manifest.tour and manifest.unit_shells and manifest.walls and manifest.wall_colliders
     assert {"SYNTHETIC_UNITS", "AUTO_TOUR"} <= set(manifest.playable_fallbacks)
-    assert manifest.bake.status == "PENDING" and manifest.assets["lod0_glb"] is None
+    assert manifest.bake.status in {"VERTEX_LIT", "CYCLES"} and manifest.assets["lod0_glb"] is None
+    assert result.bake_status == manifest.bake.status
+    assert manifest.assets["scene_glb"] == "scene.glb" and manifest.assets["walkable_html"] == "walkable_showcase.html"
     bundle = LocalArtifactStore(settings.local_storage_root).bundle_dir(TENANT, TOWER, "tpl_t-only")
     assert {p.name for p in bundle.iterdir()} >= {
         "template_manifest.json",
         "floorplan.json",
         "hitl_override_patch.json",
+        "scene.glb",
+        "walkable_showcase.html",
+        "drawing_spec.md",
+        "scene_plan.json",
     }
     assert result.manifest_path == f"tenants/{TENANT}/projects/{TOWER}/bundles/tpl_t-only/template_manifest.json"
 
