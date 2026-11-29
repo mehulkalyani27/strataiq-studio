@@ -1,6 +1,8 @@
 import logging
 from pathlib import Path
 
+import redis.asyncio as redis
+
 from strataiq_studio.ai_design.base import AiDesignResult, AiDesignStatus
 from strataiq_studio.ai_design.defaults import ensure_default_patch
 from strataiq_studio.ai_design.factory import get_design_agent
@@ -37,8 +39,30 @@ async def run_ai_design_substep(job_dir: Path, brief: str, settings: Settings) -
         )
 
 
+BLOCKING_POP_TIMEOUT_SECS = 5
+SOCKET_TIMEOUT_MARGIN_SECS = 5
+
+
 async def consume_jobs(settings: Settings) -> None:
-    raise NotImplementedError(settings.queue_name)
+    client = redis.from_url(
+        settings.redis_url,
+        decode_responses=True,
+        socket_timeout=BLOCKING_POP_TIMEOUT_SECS + SOCKET_TIMEOUT_MARGIN_SECS,
+    )
+    await client.ping()
+    logger.info("worker listening on %s", settings.queue_name)
+    try:
+        while True:
+            item = await client.blpop([settings.queue_name], timeout=BLOCKING_POP_TIMEOUT_SECS)
+            if item is None:
+                continue
+            _, job_id = item
+            try:
+                await process_job(str(job_id), settings)
+            except NotImplementedError:
+                logger.warning("job %s skipped: pipeline stages are not implemented yet", job_id)
+    finally:
+        await client.aclose()
 
 
 async def process_job(job_id: str, settings: Settings) -> None:

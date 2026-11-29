@@ -6,7 +6,7 @@ from pathlib import Path
 
 from strataiq_studio.config import Settings
 from strataiq_studio.logging_setup import configure_logging
-from strataiq_studio.worker import run_ai_design_substep
+from strataiq_studio.worker import consume_jobs, run_ai_design_substep
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -14,6 +14,7 @@ def build_parser() -> argparse.ArgumentParser:
     subcommands = parser.add_subparsers(dest="command")
     run_local = subcommands.add_parser("run-local", help="Run the pipeline on a local drawing")
     run_local.add_argument("input_path")
+    subcommands.add_parser("worker", help="Run the Redis queue worker")
     ai_design = subcommands.add_parser("ai-design", help="Run only the AI Art Director step on a job dir")
     ai_design.add_argument("--job-dir", type=Path, required=True)
     ai_design.add_argument("--brief", default="Modern, warm, family-friendly apartment.")
@@ -26,6 +27,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "run-local":
         sys.stdout.write(f"run-local not implemented yet: {args.input_path}\n")
+        return 0
+    if args.command == "worker":
+        asyncio.run(consume_jobs(Settings()))
         return 0
     if args.command == "ai-design":
         result = asyncio.run(run_ai_design_substep(args.job_dir, args.brief, Settings()))
