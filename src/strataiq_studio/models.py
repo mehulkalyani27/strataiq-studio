@@ -14,26 +14,6 @@ class PipelineStage(StrEnum):
     FAILED = "FAILED"
 
 
-class ProjectLifecycle(StrEnum):
-    DRAFT = "DRAFT"
-    STAGING = "STAGING"
-    PUBLISHED = "PUBLISHED"
-    ARCHIVED = "ARCHIVED"
-
-
-class UnitStatus(StrEnum):
-    AVAILABLE = "AVAILABLE"
-    RESERVED = "RESERVED"
-    SOLD = "SOLD"
-    UNAVAILABLE = "UNAVAILABLE"
-    SUPERSEDED = "SUPERSEDED"
-
-
-class InventoryAuthorityMode(StrEnum):
-    EXTERNAL_AUTHORITATIVE = "EXTERNAL_AUTHORITATIVE"
-    STRATAIQ_LEASE_MASTER = "STRATAIQ_LEASE_MASTER"
-
-
 class RetentionMode(StrEnum):
     RETENTION_ENABLED = "RETENTION_ENABLED"
     EPHEMERAL_AUTO_PURGE = "EPHEMERAL_AUTO_PURGE"

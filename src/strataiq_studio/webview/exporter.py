@@ -13,6 +13,7 @@ from strataiq_studio.geometry.compiler import CompiledScene
 from strataiq_studio.geometry.viewer_config import ViewerExperienceConfig
 from strataiq_studio.ingestion.spec_models import DrawingSpec, SpecWall
 from strataiq_studio.models import HitlOverridePatch
+from strataiq_studio.storage.atomic import atomic_write_bytes, atomic_write_text
 
 WALKABLE_HTML_FILENAME = "walkable_showcase.html"
 SCENE_GLB_FILENAME = "scene.glb"
@@ -228,8 +229,8 @@ def export_walkable_showcase(  # noqa: PLR0913, PLR0917
 ) -> dict[str, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     glb_path = out_dir / SCENE_GLB_FILENAME
-    glb_path.write_bytes(scene.glb)
+    atomic_write_bytes(glb_path, scene.glb)
     html_path = out_dir / WALKABLE_HTML_FILENAME
     html = render_html(build_runtime_data(spec, scene, config, patch, floors, unit_codes), config.welcome.title)
-    html_path.write_text(html, encoding="utf-8")
+    atomic_write_text(html_path, html)
     return {"scene_glb": glb_path, "walkable_html": html_path}

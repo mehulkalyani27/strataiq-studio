@@ -1,19 +1,15 @@
-import os
 import re
 import shutil
-import tempfile
 from pathlib import Path
 from typing import Final
 
 from strataiq_studio.errors import StoragePathError
+from strataiq_studio.storage.atomic import atomic_write_bytes
 
 ID_PATTERN: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 SEGMENT_PATTERN: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 LAYOUT_DIRS: Final[tuple[str, ...]] = ("uploads", "bundles", "workspaces", "mlflow", "tenants", "memory")
 
-SCENE_GLB: Final = "scene.opt.glb"
-LIGHTMAP_KTX2: Final = "lightmap.ktx2"
-MANIFEST_JSON: Final = "manifest.json"
 PATCH_JSON: Final = "hitl_override_patch.json"
 LINEAGE_JSON: Final = "lineage.json"
 DESIGN_OUTPUT_FILES: Final[tuple[str, ...]] = (PATCH_JSON, LINEAGE_JSON)
@@ -95,15 +91,7 @@ class LocalArtifactStore:
         directory = self.bundle_dir(tenant_id, project_id, version)
         directory.mkdir(parents=True, exist_ok=True)
         target = self._confined(directory / _check(filename, SEGMENT_PATTERN, "filename"))
-        fd, temp_name = tempfile.mkstemp(dir=directory, prefix=f".{target.name}.", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(data)
-            Path(temp_name).replace(target)
-        except BaseException:
-            Path(temp_name).unlink(missing_ok=True)
-            raise
-        return target
+        return atomic_write_bytes(target, data)
 
     def copy_into_bundle(
         self, tenant_id: str, project_id: str, version: str, source: Path, filename: str | None = None

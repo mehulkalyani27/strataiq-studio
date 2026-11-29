@@ -11,9 +11,11 @@ from strataiq_studio.contracts import validate_against_contract
 from strataiq_studio.errors import DrawingParseError, UnsupportedSourceFormatError
 from strataiq_studio.ingestion.drawing_spec import build_drawing_spec, render_markdown
 from strataiq_studio.ingestion.dxf_parser import ParsedDrawing, parse_dxf
+from strataiq_studio.ingestion.preflight import validate_drawing
 from strataiq_studio.ingestion.spec_models import DrawingSpec
 from strataiq_studio.lineage.tracker import sha256_file, sha256_json
 from strataiq_studio.models import FloorPlan
+from strataiq_studio.storage.atomic import atomic_write_text
 from strataiq_studio.tower.geometry import RebasedDrawing, rebase_to_datum
 
 DRAWING_SPEC_FILENAME = "drawing_spec.md"
@@ -79,6 +81,7 @@ def convert_drawing_to_spec(
         converted_from = drawing_path.name
 
     parsed = parse_dxf(working, ceiling_height_m=ceiling_height_m, overall_length_m=overall_length_m)
+    validate_drawing(parsed)
     rebased = rebase_to_datum(parsed)
     spec = build_drawing_spec(
         parsed, rebased, filename=drawing_path.name, sha256=source_sha, file_format="DXF", converted_from=converted_from
@@ -88,10 +91,10 @@ def convert_drawing_to_spec(
     payload = {**plan.model_dump(mode="json"), "drawing_spec": spec.as_dict()}
     validate_against_contract("floorplan", payload)
     floorplan_path = workspace / FLOORPLAN_FILENAME
-    floorplan_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    atomic_write_text(floorplan_path, json.dumps(payload, indent=2))
     markdown = render_markdown(spec, spec_twin_sha256(spec))
     markdown_path = workspace / DRAWING_SPEC_FILENAME
-    markdown_path.write_text(markdown, encoding="utf-8")
+    atomic_write_text(markdown_path, markdown)
     return SpecArtifacts(spec, markdown_path, floorplan_path, parsed, rebased, working)
 
 

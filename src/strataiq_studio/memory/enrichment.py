@@ -13,17 +13,13 @@ ENRICH_SYSTEM_PROMPT = (
 
 
 async def enrich_active_rules(store: ProceduralMemoryStore, tenant_id: str, llm: LlmRuntimeProvider) -> int:
-    """Optional: let the active provider polish directives backed by >= 2 consistent episodes. Never raises."""
+    """Optional: let the active provider polish directives backed by >= 2 consistent episodes."""
     rules = store.load(tenant_id)
     changed = 0
     for rule in rules:
         if not rule.active or rule.enriched or len(rule.evidence_episode_ids) < RULE_ACTIVATION_EVIDENCE:
             continue
-        try:
-            response = await llm.generate_code(ENRICH_SYSTEM_PROMPT, f"Rule: {rule.directive}", {})
-        except Exception as error:  # noqa: BLE001
-            logger.warning("rule enrichment skipped for %s: %s", rule.rule_id, error)
-            continue
+        response = await llm.generate_code(ENRICH_SYSTEM_PROMPT, f"Rule: {rule.directive}", {})
         sentence = next((line.strip() for line in response.raw_text.splitlines() if line.strip()), "")
         if sentence and "```" not in sentence:
             rule.directive, rule.enriched = sentence[:MAX_DIRECTIVE_CHARS], True

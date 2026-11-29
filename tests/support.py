@@ -1,7 +1,7 @@
 from typing import Any
 
 from strataiq_studio.agents.personas import PERSONAS
-from strataiq_studio.errors import AiDesignError
+from strataiq_studio.errors import PipelineExecutionError
 from strataiq_studio.llm.base import LlmCodeResponse
 from strataiq_studio.models import AgentProvider
 
@@ -49,4 +49,39 @@ class FailingLlm:
     provider = AgentProvider.GEMINI_CLI
 
     async def generate_code(self, system_prompt: str, user_prompt: str, context: dict[str, Any]) -> LlmCodeResponse:
-        raise AiDesignError("provider down")
+        raise PipelineExecutionError("gemini-cli", "provider down", exit_code=1, stderr="boom")
+
+
+DRAWING_SPATIAL = """
+s = sdk.get_scene_summary()
+d = sdk.get_drawing()
+rooms = s["levels"][0]["rooms"]
+sdk.configure_geometry(2.7, 2.1, 0.9, 2.1, True)
+wps = []
+stops = []
+for i, r in enumerate(rooms):
+    b = r["bounds_xz"]
+    cx = (b[0] + b[2]) / 2
+    cz = (b[1] + b[3]) / 2
+    if r["room_type"] in ["living", "bedroom", "kitchen"] and len(wps) < 5:
+        wps.append({"id": "wp" + str(i), "label": r["name"].title(), "position_xyz": [cx, 1.6, cz], "look_at_xyz": [cx + 1.0, 1.4, cz + 0.5]})
+        stops.append({"id": "stop" + str(i), "label": r["name"].title(), "narration": "A calm space.", "room_id": r["id"]})
+first = wps[0]["position_xyz"]
+sdk.set_camera_tour([first[0], 1.6, first[2]], wps)
+hot = []
+for u in d["units"]:
+    hot.append({"local_id": u["id"], "title": "The " + u["name"].title(), "blurb": "A planned home.", "accent_hex": "#9c7a3a"})
+sdk.set_viewer_experience({"welcome": {"title": "Welcome", "subtitle": "Home", "body": "Walk the space."}, "tour_stops": stops, "unit_hotspots": hot, "room_labels": {}})
+"""
+
+DRAWING_LIGHTING = """
+sdk.set_lighting("golden_hour", 28.0, 235.0, 3200, 1.1)
+sdk.set_ambient_mood("GOLDEN_HOUR")
+"""
+
+DRAWING_SCRIPTS = {
+    **GOOD_SCRIPTS,
+    "spatial_architect": [DRAWING_SPATIAL],
+    "lighting_director": [DRAWING_LIGHTING],
+    "staging_specialist": [NOOP],
+}

@@ -67,6 +67,9 @@ class ParsedDrawing:
     warnings: list[str] = field(default_factory=list)
 
 
+LAYER_KEYWORDS: dict[str, tuple[str, ...]] = dict(_LAYER_KEYS)
+
+
 def layer_kind(layer: str) -> str | None:
     lowered = layer.lower()
     return next((kind for kind, keys in _LAYER_KEYS if any(key in lowered for key in keys)), None)

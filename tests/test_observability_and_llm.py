@@ -1,5 +1,4 @@
 import asyncio
-import json
 import stat
 import sys
 import textwrap
@@ -9,8 +8,7 @@ import pytest
 
 from strataiq_studio.agents.orchestrator import DesignOrchestrator
 from strataiq_studio.config import Settings
-from strataiq_studio.constants import MLFLOW_FALLBACK_FILENAME
-from strataiq_studio.errors import AiDesignError
+from strataiq_studio.errors import AiDesignError, PipelineExecutionError
 from strataiq_studio.llm.base import LlmCodeResponse, extract_python_block
 from strataiq_studio.llm.factory import get_llm_provider
 from strataiq_studio.llm.gemini_cli_provider import GeminiCliProvider
@@ -27,7 +25,7 @@ def test_mlflow_parent_child_runs_metrics_and_artifacts(
     from mlflow.tracking import MlflowClient  # noqa: PLC0415
 
     uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
-    tracker = MlflowRunTracker(uri, "strataiq-test", job_dir)
+    tracker = MlflowRunTracker(uri, "strataiq-test")
     result = run(DesignOrchestrator(ScriptedLlm(GOOD_SCRIPTS), tracker=tracker), make_ctx(job_dir))
 
     assert result.mlflow_run_id
@@ -61,13 +59,10 @@ def test_mlflow_parent_child_runs_metrics_and_artifacts(
     assert (metrics["human_acceptance_rate"], metrics["human_override_rate"]) == (0.75, 0.25)
 
 
-def test_unreachable_mlflow_degrades_to_local_log_without_failing(job_dir: Path) -> None:
-    tracker = MlflowRunTracker("http://127.0.0.1:9", "strataiq-test", job_dir)
-    result = run(DesignOrchestrator(ScriptedLlm(GOOD_SCRIPTS), tracker=tracker), make_ctx(job_dir))
-    assert result.status.value == "COMPLETED"
-    assert result.mlflow_run_id is None
-    events = [json.loads(line)["event"] for line in (job_dir / MLFLOW_FALLBACK_FILENAME).read_text().splitlines()]
-    assert "start_run" in events and "finish_run" in events
+def test_unreachable_mlflow_fails_loudly_with_the_tracking_uri(job_dir: Path) -> None:
+    tracker = MlflowRunTracker("http://127.0.0.1:9", "strataiq-test")
+    with pytest.raises(PipelineExecutionError, match=r"MLFLOW_TRACKING_URI=http://127\.0\.0\.1:9"):
+        run(DesignOrchestrator(ScriptedLlm(GOOD_SCRIPTS), tracker=tracker), make_ctx(job_dir))
 
 
 def _fake_gemini(directory: Path, body: str) -> str:
@@ -109,21 +104,25 @@ def test_gemini_cli_provider_runs_in_an_empty_scratch_directory(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(("code", "message"), [(1, "general error"), (42, "input error"), (53, "turn limit")])
-def test_gemini_cli_provider_exit_codes(tmp_path: Path, code: int, message: str) -> None:
-    binary = _fake_gemini(tmp_path, f"import sys\nsys.exit({code})\n")
-    with pytest.raises(AiDesignError, match=message):
+def test_gemini_cli_provider_exit_codes_and_stderr_are_reported(tmp_path: Path, code: int, message: str) -> None:
+    binary = _fake_gemini(tmp_path, f"import sys\nsys.stderr.write('quota exhausted')\nsys.exit({code})\n")
+    with pytest.raises(PipelineExecutionError, match=message) as raised:
         _generate(GeminiCliProvider(binary, 10))
+    assert raised.value.exit_code == code and "quota exhausted" in str(raised.value)
 
 
 def test_gemini_cli_provider_timeout_missing_binary_and_cli_error(tmp_path: Path) -> None:
     slow = _fake_gemini(tmp_path, "import time\ntime.sleep(30)\n")
-    with pytest.raises(AiDesignError, match="timed out"):
+    with pytest.raises(PipelineExecutionError, match="timed out"):
         _generate(GeminiCliProvider(slow, 1))
-    with pytest.raises(AiDesignError, match="could not be started"):
+    with pytest.raises(PipelineExecutionError, match="could not be started"):
         _generate(GeminiCliProvider("/nonexistent/gemini", 5))
     erroring = _fake_gemini(tmp_path, 'import json\nprint(json.dumps({"error": {"message": "quota"}}))\n')
-    with pytest.raises(AiDesignError, match="reported an error"):
+    with pytest.raises(PipelineExecutionError, match="reported an error"):
         _generate(GeminiCliProvider(erroring, 5))
+    plain = _fake_gemini(tmp_path, 'print("not json")\n')
+    with pytest.raises(PipelineExecutionError, match="not JSON"):
+        _generate(GeminiCliProvider(plain, 5))
 
 
 def test_extract_python_block_rules() -> None:

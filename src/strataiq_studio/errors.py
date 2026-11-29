@@ -14,10 +14,6 @@ class ContractValidationError(PipelineError):
     code = "CONTRACT_VALIDATION_FAILED"
 
 
-class BudgetExceededError(PipelineError):
-    code = "BUDGET_EXCEEDED"
-
-
 class GuardrailViolationError(PipelineError):
     code = "GUARDRAIL_REJECTED"
 
@@ -28,6 +24,23 @@ class GuardrailViolationError(PipelineError):
 
 class AiDesignError(PipelineError):
     code = "AI_DESIGN_FAILED"
+
+
+class PipelineExecutionError(PipelineError):
+    """A required pipeline stage could not run; carries the exact external failure so it is never swallowed."""
+
+    code = "PIPELINE_EXECUTION_FAILED"
+
+    def __init__(self, stage: str, message: str, *, exit_code: int | None = None, stderr: str = "") -> None:
+        detail = f"[{stage}] {message}"
+        if exit_code is not None:
+            detail += f" (exit code {exit_code})"
+        if stderr.strip():
+            detail += f"\nstderr: {stderr.strip()[-2000:]}"
+        super().__init__(detail)
+        self.stage = stage
+        self.exit_code = exit_code
+        self.stderr = stderr
 
 
 class SandboxViolationError(PipelineError):

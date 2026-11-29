@@ -44,9 +44,7 @@ def process_feedback(message: HitlFeedbackMessage, settings: Settings) -> Feedba
         job_id=message.job_id,
     )
     if outcome.mlflow_run_id:
-        MlflowRunTracker(
-            settings.mlflow_tracking_uri, settings.mlflow_experiment_name, settings.local_storage_root
-        ).log_human_feedback(
+        MlflowRunTracker(settings.mlflow_tracking_uri, settings.mlflow_experiment_name).log_human_feedback(
             outcome.mlflow_run_id,
             {"human_acceptance_rate": outcome.acceptance_rate, "human_override_rate": outcome.override_rate},
         )

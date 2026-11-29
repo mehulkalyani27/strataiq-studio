@@ -1,6 +1,8 @@
 import io
 import json
 import re
+import stat
+import sys
 from pathlib import Path
 from typing import cast
 
@@ -10,13 +12,14 @@ import trimesh
 
 from strataiq_studio.code_mode.sandbox import CodeModeSandbox
 from strataiq_studio.code_mode.sdk import StrataSceneSDK
+from strataiq_studio.errors import PipelineExecutionError
+from strataiq_studio.geometry.blender_bake import bake_with_blender
 from strataiq_studio.geometry.compiler import CompiledScene, compile_scene
 from strataiq_studio.geometry.plan import GeometryPlan
-from strataiq_studio.geometry.scene_plan import default_viewer_config
 from strataiq_studio.geometry.viewer_config import AmbientMood, ViewerExperienceConfig
 from strataiq_studio.ingestion.dwg_dxf_to_markdown import SpecArtifacts, convert_drawing_to_spec
 from strataiq_studio.ingestion.sample_dxf import build_sample_floor_dxf
-from strataiq_studio.models import FloorPlan, HitlOverridePatch, StagingAsset
+from strataiq_studio.models import FloorPlan, HitlOverridePatch, LightingRig, StagingAsset
 from strataiq_studio.webview.exporter import (
     build_runtime_data,
     export_walkable_showcase,
@@ -24,6 +27,17 @@ from strataiq_studio.webview.exporter import (
     render_html,
     walk_colliders,
 )
+
+
+def viewer_config(artifacts: SpecArtifacts, mood: AmbientMood = AmbientMood.NEUTRAL) -> ViewerExperienceConfig:
+    room = artifacts.spec.rooms[0]
+    return ViewerExperienceConfig.model_validate(
+        {
+            "welcome": {"title": "Welcome", "subtitle": "Home", "body": "Walk the space."},
+            "ambient_mood": mood.value,
+            "tour_stops": [{"id": "a", "label": room.name.title(), "narration": "A room.", "room_id": room.id}],
+        }
+    )
 
 
 def load_scene(scene: CompiledScene) -> trimesh.Scene:
@@ -62,13 +76,44 @@ def test_doors_are_cut_out_of_the_walls(artifacts: SpecArtifacts, scene: Compile
     assert not any(g.contains([point])[0] for g in solids if g.is_watertight)
 
 
-def test_vertex_colors_are_baked_with_shadowing(scene: CompiledScene) -> None:
-    loaded = load_scene(scene)
+RIG = LightingRig(
+    hdri_preset="studio_soft", sun_elevation_deg=40.0, sun_azimuth_deg=200.0, room_light_kelvin=3500, exposure=1.0
+)
+
+
+def test_compiled_geometry_is_unlit_pbr_and_blender_bakes_it(scene: CompiledScene, fake_blender: Path) -> None:
+    unbaked = load_scene(scene)
+    wall = next(g for n, g in unbaked.geometry.items() if n.startswith("wall_"))
+    assert wall.visual.kind == "texture"
+    baked = bake_with_blender(scene.glb, RIG)
+    loaded = cast(trimesh.Scene, trimesh.load(io.BytesIO(baked), file_type="glb"))
     floor = next(g for n, g in loaded.geometry.items() if n.startswith("floor_"))
-    colors = np.asarray(floor.visual.vertex_colors)[:, :3]
-    assert colors.min() > 0 and len(np.unique(colors, axis=0)) >= 1
-    pick = loaded.geometry["pick_unit_01"]
-    assert int(np.asarray(pick.visual.vertex_colors)[:, 3].max()) == 0
+    assert floor.visual.kind == "vertex"
+
+
+def test_missing_or_failing_blender_is_a_loud_failure(
+    scene: CompiledScene, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BLENDER_BIN", str(tmp_path / "absent"))
+    monkeypatch.setattr("strataiq_studio.geometry.blender_bake.BLENDER_MACOS_PATH", str(tmp_path / "absent-app"))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(PipelineExecutionError, match="headless Blender was not found"):
+        bake_with_blender(scene.glb, RIG)
+    failing = tmp_path / "failing_blender.py"
+    failing.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write('bpy exploded')\nsys.exit(3)\n")
+    failing.chmod(failing.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("BLENDER_BIN", str(failing))
+    with pytest.raises(PipelineExecutionError, match="exit code 3") as raised:
+        bake_with_blender(scene.glb, RIG)
+    assert "bpy exploded" in str(raised.value)
+    silent = tmp_path / "silent_blender.py"
+    silent.write_text(
+        f"#!{sys.executable}\nimport sys, shutil\nshutil.copy(sys.argv[sys.argv.index('--')+1], sys.argv[sys.argv.index('--')+2])\n"
+    )
+    silent.chmod(silent.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("BLENDER_BIN", str(silent))
+    with pytest.raises(PipelineExecutionError, match="without baked vertex colours"):
+        bake_with_blender(scene.glb, RIG)
 
 
 def test_staging_and_materials_reach_the_model(artifacts: SpecArtifacts) -> None:
@@ -135,7 +180,7 @@ def test_sdk_rejects_unknown_moods_and_bad_geometry(artifacts: SpecArtifacts) ->
 
 
 def test_html_is_self_contained_and_safe(tmp_path: Path, artifacts: SpecArtifacts, scene: CompiledScene) -> None:
-    config = default_viewer_config(artifacts.spec, AmbientMood.GOLDEN_HOUR)
+    config = viewer_config(artifacts, AmbientMood.GOLDEN_HOUR)
     paths = export_walkable_showcase(
         tmp_path, artifacts.spec, scene, config, HitlOverridePatch(), floors_for_range(1, 3)
     )

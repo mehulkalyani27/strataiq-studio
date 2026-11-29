@@ -6,6 +6,7 @@ from typing import Any
 from strataiq_studio.agents.models import AgentStepRecord
 from strataiq_studio.constants import LINEAGE_FILENAME, LINEAGE_VERSION
 from strataiq_studio.models import HitlOverridePatch
+from strataiq_studio.storage.atomic import atomic_write_text
 
 VOLATILE_STEP_FIELDS = frozenset({"duration_ms", "prompt_tokens", "completion_tokens"})
 LINEAGE_ID_LENGTH = 16
@@ -114,7 +115,7 @@ class LineageGraphBuilder:
 
 def write_lineage(job_dir: Path, document: dict[str, Any]) -> Path:
     path = job_dir / LINEAGE_FILENAME
-    path.write_text(json.dumps(document, indent=2, sort_keys=True), encoding="utf-8")
+    atomic_write_text(path, json.dumps(document, indent=2, sort_keys=True))
     return path
 
 

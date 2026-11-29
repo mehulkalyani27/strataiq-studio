@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from strataiq_studio.errors import AiDesignError
+from strataiq_studio.errors import PipelineExecutionError
 from strataiq_studio.llm.base import LlmCodeResponse, extract_python_block
 from strataiq_studio.models import AgentProvider
 
@@ -20,6 +20,7 @@ EXIT_CODE_MESSAGES: dict[int, str] = {
     53: "Gemini CLI turn limit exceeded",
 }
 DEFAULT_MODEL_ID = "gemini-cli"
+STAGE = "gemini-cli"
 
 
 def _token_counts(stats: object) -> tuple[int | None, int | None]:
@@ -63,13 +64,15 @@ class GeminiCliProvider:
         try:
             with tempfile.TemporaryDirectory(prefix="strataiq-gemini-") as scratch_dir:
                 cwd = self._working_dir or Path(scratch_dir)
-                stdout, exit_code = await asyncio.wait_for(self._run(prompt, cwd), self._timeout_sec)
+                stdout, stderr, exit_code = await asyncio.wait_for(self._run(prompt, cwd), self._timeout_sec)
         except TimeoutError as error:
-            raise AiDesignError(f"Gemini CLI timed out after {self._timeout_sec}s") from error
+            raise PipelineExecutionError(STAGE, f"timed out after {self._timeout_sec}s ({self._binary})") from error
         except OSError as error:
-            raise AiDesignError(f"Gemini CLI could not be started: {error}") from error
+            raise PipelineExecutionError(STAGE, f"could not be started ({self._binary}): {error}") from error
         if exit_code != 0:
-            raise AiDesignError(EXIT_CODE_MESSAGES.get(exit_code, f"Gemini CLI exited with code {exit_code}"))
+            raise PipelineExecutionError(
+                STAGE, EXIT_CODE_MESSAGES.get(exit_code, "Gemini CLI failed"), exit_code=exit_code, stderr=stderr
+            )
 
         text, stats = self._parse_output(stdout)
         prompt_tokens, completion_tokens = _token_counts(stats)
@@ -83,7 +86,7 @@ class GeminiCliProvider:
             metadata={"exit_code": exit_code},
         )
 
-    async def _run(self, prompt: str, cwd: Path) -> tuple[str, int]:
+    async def _run(self, prompt: str, cwd: Path) -> tuple[str, str, int]:
         process = await asyncio.create_subprocess_exec(  # noqa: S603
             self._binary,
             "-p",
@@ -93,28 +96,30 @@ class GeminiCliProvider:
             cwd=cwd,
             env=os.environ.copy(),
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
             stdin=asyncio.subprocess.DEVNULL,
         )
         try:
-            stdout, _ = await process.communicate()
+            stdout, stderr = await process.communicate()
         except BaseException:
             with contextlib.suppress(ProcessLookupError):
                 process.kill()
             await process.wait()
             raise
-        return stdout.decode("utf-8", errors="replace"), process.returncode or 0
+        return (
+            stdout.decode("utf-8", errors="replace"),
+            stderr.decode("utf-8", errors="replace"),
+            process.returncode or 0,
+        )
 
     @staticmethod
     def _parse_output(stdout: str) -> tuple[str, object]:
         try:
             payload = json.loads(stdout)
-        except json.JSONDecodeError:
-            logger.warning("Gemini CLI output was not JSON; treating it as plain text")
-            return stdout, None
-        if isinstance(payload, dict):
-            error = payload.get("error")
-            if error:
-                raise AiDesignError(f"Gemini CLI reported an error: {error}")
-            return str(payload.get("response", "")), payload.get("stats")
-        return stdout, None
+        except json.JSONDecodeError as error:
+            raise PipelineExecutionError(STAGE, f"output was not JSON: {stdout[:500]!r}") from error
+        if not isinstance(payload, dict):
+            raise PipelineExecutionError(STAGE, f"output was not a JSON object: {stdout[:500]!r}")
+        if payload.get("error"):
+            raise PipelineExecutionError(STAGE, f"reported an error: {payload['error']}")
+        return str(payload.get("response", "")), payload.get("stats")

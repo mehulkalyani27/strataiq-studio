@@ -20,10 +20,6 @@ class AmbientMood(StrEnum):
     GOLDEN_HOUR = "GOLDEN_HOUR"
 
 
-def plain_text(value: str, limit: int) -> str:
-    return FORBIDDEN_TEXT_CHARS.sub("", value).strip()[:limit]
-
-
 def _clean(value: str, limit: int) -> str:
     stripped = value.strip()
     if FORBIDDEN_TEXT_CHARS.search(stripped):

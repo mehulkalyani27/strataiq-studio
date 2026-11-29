@@ -9,11 +9,10 @@ from typing import Any
 
 from strataiq_studio.agents import personas as persona_defs
 from strataiq_studio.agents.critic import score_design
-from strataiq_studio.agents.defaults import DEFAULT_LIGHTING_RIG, ensure_default_patch, write_patch
+from strataiq_studio.agents.defaults import write_patch
 from strataiq_studio.agents.graph import END, StateGraph
 from strataiq_studio.agents.models import (
     AgentStepRecord,
-    AiDesignStatus,
     CriticReport,
     DesignJobContext,
     DesignRunResult,
@@ -31,6 +30,7 @@ from strataiq_studio.constants import (
     MAX_REFINEMENT_PASSES,
 )
 from strataiq_studio.contracts import validate_against_contract
+from strataiq_studio.errors import PipelineExecutionError
 from strataiq_studio.geometry.scene_plan import build_scene_plan, write_scene_plan
 from strataiq_studio.ingestion.spec_models import DrawingSpec
 from strataiq_studio.lineage.tracker import (
@@ -161,10 +161,16 @@ async def _run_persona(state: RunState, persona: persona_defs.PersonaSpec, kind:
                 persona_defs.build_user_prompt(state.ctx.brief, context),
                 context,
             )
-        except Exception as error:  # noqa: BLE001
-            logger.warning("persona %s failed to get code from the provider: %s", persona.persona_id, error)
+        except Exception as error:
             _record_step(state, persona, step_id, step_kind, started, None, None, f"provider error: {error}")
-            return
+            raise PipelineExecutionError(
+                persona.persona_id, f"the LLM provider failed to produce code: {error}"
+            ) from error
+        if not response.code.strip():
+            _record_step(state, persona, step_id, step_kind, started, response.model_id, None, "no code block")
+            raise PipelineExecutionError(
+                persona.persona_id, f"the model returned no Python code block: {response.raw_text[:500]!r}"
+            )
         result = state.sandbox.execute(response.code, state.sdk, persona.allowed_methods)
         _record_step(
             state,
@@ -178,9 +184,13 @@ async def _run_persona(state: RunState, persona: persona_defs.PersonaSpec, kind:
             response.code,
             (response.prompt_tokens, response.completion_tokens),
         )
-        if result.success and not result.guardrail_rejections:
+        if result.success and (not result.guardrail_rejections or result.mutations_applied > 0):
             return
         previous_rejections, previous_error = result.guardrail_rejections, result.error
+    detail = previous_error or "; ".join(f"{r.method}: {r.reason} - {r.message}" for r in previous_rejections)
+    raise PipelineExecutionError(
+        persona.persona_id, f"no valid script after {1 + MAX_RECOVERY_PASSES} attempts: {detail}"
+    )
 
 
 def _record_step(  # noqa: PLR0913, PLR0917
@@ -326,14 +336,7 @@ class DesignOrchestrator:
         self._self_learning_enabled = self_learning_enabled
 
     async def run(self, ctx: DesignJobContext) -> DesignRunResult:
-        try:
-            return await self._run(ctx)
-        except Exception as error:  # noqa: BLE001
-            logger.warning("design pass failed, using default patch: %s", error)
-            ensure_default_patch(ctx.job_dir)
-            return DesignRunResult(
-                status=AiDesignStatus.FALLBACK_DEFAULTS, provider=self._llm.provider, error=str(error)
-            )
+        return await self._run(ctx)
 
     async def _run(self, ctx: DesignJobContext) -> DesignRunResult:
         raw_floorplan = json.loads((ctx.job_dir / FLOORPLAN_FILENAME).read_text(encoding="utf-8"))
@@ -341,7 +344,7 @@ class DesignOrchestrator:
         floorplan = FloorPlan.model_validate(raw_floorplan)
         drawing = _load_drawing(ctx.job_dir, raw_floorplan)
         sdk = StrataSceneSDK(floorplan, drawing=drawing)
-        seed_tower_style(sdk, ctx.tower_style, ctx.seed_camera)
+        seed_tower_style(sdk, ctx.tower_style)
         signature = extract_signature(floorplan)
         recall = (
             self._memory.recall(ctx.tenant_id, signature, tower_id=ctx.tower_id)
@@ -363,7 +366,7 @@ class DesignOrchestrator:
             score = (
                 critic.scores.get(step.persona_id) if step.persona_id != persona_defs.DESIGN_CRITIC else critic.overall
             )
-            if self._tracker:
+            if self._tracker and run_id is not None:
                 self._tracker.log_persona(run_id, step, score)
 
         lineage = LineageGraphBuilder(ctx.job_id, ctx.tenant_id, ctx.project_id)
@@ -373,7 +376,11 @@ class DesignOrchestrator:
             lineage.add_step(step)
         design_patch = enforce_tower_lighting(sdk.patch, ctx.tower_style)
         if design_patch.lighting_rig is None:
-            design_patch = design_patch.model_copy(update={"lighting_rig": DEFAULT_LIGHTING_RIG})
+            raise PipelineExecutionError(persona_defs.LIGHTING_DIRECTOR, "no lighting rig was set")
+        if not design_patch.camera_waypoints:
+            raise PipelineExecutionError(persona_defs.SPATIAL_ARCHITECT, "no camera tour was set")
+        if drawing is not None and sdk.viewer_config is None:
+            raise PipelineExecutionError(persona_defs.SPATIAL_ARCHITECT, "no viewer experience config was set")
         document = lineage.build(patch_design_sha256(design_patch))
 
         model_id = next(
@@ -402,8 +409,8 @@ class DesignOrchestrator:
         final_patch = design_patch.model_copy(update={"ai_design_audit": audit})
         patch_path = write_patch(ctx.job_dir, final_patch)
         scene_plan = (
-            build_scene_plan(drawing, sdk.geometry, final_patch, sdk.viewer_config, sdk.ambient_mood)
-            if drawing
+            build_scene_plan(sdk.geometry, final_patch, sdk.viewer_config, sdk.ambient_mood)
+            if drawing and sdk.viewer_config
             else None
         )
         if scene_plan is not None:
@@ -415,9 +422,7 @@ class DesignOrchestrator:
             run_id, state, critic, total_rejections, [patch_path, ctx.job_dir / LINEAGE_FILENAME, scripts_dir]
         )
 
-        any_success = any(step.success and step.mutations_applied for step in state.steps)
         return DesignRunResult(
-            status=AiDesignStatus.COMPLETED if any_success else AiDesignStatus.FALLBACK_DEFAULTS,
             provider=self._llm.provider,
             patch=final_patch,
             steps=state.steps,
@@ -474,7 +479,7 @@ class DesignOrchestrator:
     def _finish_tracking(
         self, run_id: str | None, state: RunState, critic: CriticReport, total_rejections: int, artifacts: list[Any]
     ) -> None:
-        if not self._tracker:
+        if not self._tracker or run_id is None:
             return
         mutating_calls = sum(1 for _, method in state.sdk.call_log if method in MUTATING_METHODS)
         self._tracker.finish_run(

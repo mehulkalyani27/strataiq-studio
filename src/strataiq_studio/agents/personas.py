@@ -101,8 +101,6 @@ PERSONAS: Final[tuple[PersonaSpec, ...]] = (
     ),
 )
 
-CRITIC_TITLE: Final = "Design Critic & Compliance Auditor"
-
 
 def build_system_prompt(persona: PersonaSpec) -> str:
     methods = "\n".join(f"- {SDK_SIGNATURES[name]}" for name in sorted(persona.allowed_methods))

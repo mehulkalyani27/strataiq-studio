@@ -46,7 +46,6 @@ class UnitShell(BaseModel):
     polygon: list[tuple[float, float]]
     centroid: tuple[float, float]
     area_sqm: float = Field(ge=0)
-    synthetic: bool
     room_ids: list[str] = Field(default_factory=list)
 
 
@@ -86,7 +85,6 @@ class TemplateManifest(BaseModel):
     tour: list[TourStop]
     scale: ScaleInfo
     alignment: AlignmentResult
-    playable_fallbacks: list[str]
     design_vibe: str | None
     bake: BakeState
     assets: dict[str, str | None]
@@ -117,6 +115,5 @@ class TemplateCompletion(BaseModel):
     alignment: AlignmentResult | None = None
     scale: ScaleInfo | None = None
     unit_shells: list[dict[str, Any]] = Field(default_factory=list)
-    playable_fallbacks: list[str] = Field(default_factory=list)
     bake_input_sha256: str | None = None
     bake_status: str | None = None

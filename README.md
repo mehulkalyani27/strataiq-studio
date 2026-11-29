@@ -1,6 +1,6 @@
 # strataiq-studio
 
-Python 3.12 worker: CAD/BIM ingestion, Blender Cycles lightmap baking, non-destructive revision diffing, glTF optimization (Meshopt + KTX2).
+Python 3.12 worker: DXF/DWG ingestion, Code Mode multi-persona design, Blender Cycles baking and walkable WebView export.
 
 ## Run
 
@@ -19,7 +19,7 @@ The Dockerfile bundles Blender 4.2 (headless), Node 22 with `@gltf-transform/cli
 ## Structure
 
 - `constants.py`, `errors.py` (`PipelineError` hierarchy), `contracts.py` (schema-validated loading), `config.py` (validated settings)
-- `ingestion/`, `baking/`, `optimization/`, `versioning/`, `ai_tagging/` single-purpose stages; each boundary validates input before work starts
+- `ingestion/`, `geometry/`, `webview/`, `tower/` single-purpose stages; each boundary validates input before work starts
 
 ## AI Art Director (Code Mode)
 
@@ -63,17 +63,18 @@ Limits: the sandbox is in-process (AST whitelist, trace-based timeout and instru
 
 ## Floor templates (tower ingest)
 
-The worker also consumes `FLOOR_TEMPLATE_INGEST` JSON jobs from the backend: `tower/ingest.py` reads the upload from the store, parses it, places it in a datum-centred frame, aligns it to the tower's reference template, generates the playable fallbacks, runs the personas (or writes a default patch when `AGENT_PROVIDER=DISABLED`), and writes `bundles/tpl_<id>/{template_manifest.json,floorplan.json,hitl_override_patch.json,lineage.json}`. It then calls the backend (`BACKEND_API_URL`, `INTERNAL_API_TOKEN`); a failure is reported as `FAILED` with the reason.
+The worker also consumes `FLOOR_TEMPLATE_INGEST` JSON jobs from the backend: `tower/ingest.py` reads the upload from the store, parses it, places it in a datum-centred frame, aligns it to the tower's reference template, pre-flights the drawing, runs the personas (a disabled or failing provider fails the job), bakes the model with Blender, and writes `bundles/tpl_<id>/{template_manifest.json,floorplan.json,hitl_override_patch.json,lineage.json}`. It then calls the backend (`BACKEND_API_URL`, `INTERNAL_API_TOKEN`); a failure is reported as `FAILED` with the reason.
 
 - **DXF conventions** (`ingestion/dxf_parser.py`): layers are recognised by name: `wall`, `room`/`space`/`area`, `unit`/`flat`/`apt`, `door`/`glaz`/`wind` (blocks named door/window also count). Without wall layers, unclassified lines are used. Room names come from text inside the polygon; core rooms (lift, stair, core, shaft) define the datum. Doorways are cut into the walls so floors are walkable.
 - **Scale**: `$INSUNITS`, else inferred from the drawing extents; an ambiguous result sets `needs_confirmation`, and `overall_length_m` fixes it.
 - **Sample drawings**: `python scripts/generate_sample_dxf.py out.dxf --variant typical|penthouse --units m|mm --origin X Y`.
-- **Limits**: `.dwg` must be exported to DXF; IFC/FBX and `FULL_BUILDING_3D` are not implemented; baking is not implemented (templates are playable from the manifest geometry, `bake.status` stays `PENDING`); only translation alignment is supported.
+- **Loud failures**: there are no fallbacks. A drawing without walls, closed room boundaries, a unit outline or a door is rejected at pre-flight with the exact missing layers. A missing or failing `gemini` CLI (exit code and stderr are reported), a persona without a valid script, an unreachable `MLFLOW_TRACKING_URI`, or a missing Blender all raise `PipelineExecutionError`, and the job is reported `FAILED` with that text (shown in the portal).
+- **Limits**: `.dwg` must be exported to DXF; IFC/FBX and `FULL_BUILDING_3D` are not implemented; only translation alignment is supported.
 - **Tower style**: `tower/style.py` keeps `style_profile.json` per tower (adopted from the first template, refreshed only from a human-approved patch of that same template) and forces the sun to match it.
 
 ## Drawing to walkable showcase
 
 - **Stage 1** `ingestion/dwg_dxf_to_markdown.py` (`strataiq-studio drawing-to-spec plan.dxf`): `drawing_spec.md` + `floorplan.json` with no AI. `.dwg` needs the ODA File Converter (`ODA_FILE_CONVERTER`, `PATH` or the macOS app folder); otherwise upload a `.dxf`.
-- **Stage 2** `geometry/` + `code_mode/sdk.py`: the personas also get `get_drawing`, `configure_geometry`, `set_viewer_experience` (spatial architect) and `set_ambient_mood` (lighting director), all range- and reference-checked (`geometry/viewer_config.py`: plain text only, real room and unit ids). `geometry/compiler.py` extrudes walls around the measured door and window openings, floor and ceiling slabs, unit pick shells and staged furniture into `scene.glb`, with vertex-lit baking and sun shadows. `geometry/blender_bake.py` runs a fixed Cycles bake when Blender is found (`BLENDER_BIN`, `PATH` or the macOS app); it is optional and any failure keeps the vertex-lit model. If the AI is off or fails, a deterministic viewer config is derived from the drawing.
+- **Stage 2** `geometry/` + `code_mode/sdk.py`: the personas also get `get_drawing`, `configure_geometry`, `set_viewer_experience` (spatial architect) and `set_ambient_mood` (lighting director), all range- and reference-checked (`geometry/viewer_config.py`: plain text only, real room and unit ids). `geometry/compiler.py` extrudes walls around the measured door and window openings, floor and ceiling slabs, unit pick shells and staged furniture into an unlit PBR `scene.glb`. `geometry/blender_bake.py` runs a fixed headless Cycles bake into vertex colours and is required (`BLENDER_BIN`, `PATH` or the macOS app); a missing binary, a crash or a result without baked colours fails the job. The Blender script has not been run against a real Blender install in this repo's tests, which use a stand-in binary.
 - **Stage 3** `webview/exporter.py` embeds `webview/runtime.bundle.js`, the model and the config into `walkable_showcase.html`. The runtime source is `webview_runtime/` (`cd webview_runtime && npm install && npm run build` regenerates the committed bundle).
-- A floor ingest writes `drawing_spec.md`, `floorplan.json`, `scene_plan.json`, `scene.glb` and `walkable_showcase.html` into the template bundle; the manifest `assets` gain `scene_glb`, `walkable_html`, `drawing_spec_md` and `bake.status` is `VERTEX_LIT` or `CYCLES`.
+- A floor ingest writes `drawing_spec.md`, `floorplan.json`, `scene_plan.json`, `scene.glb` and `walkable_showcase.html` into the template bundle; the manifest `assets` gain `scene_glb`, `walkable_html`, `drawing_spec_md` and `bake.status` is `CYCLES`.

@@ -1,11 +1,11 @@
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 import trimesh
 from shapely.geometry import Polygon
 from trimesh.creation import extrude_polygon
-from trimesh.ray.ray_triangle import RayMeshIntersector
+from trimesh.visual.material import PBRMaterial
 
 from strataiq_studio.code_mode import catalog
 from strataiq_studio.code_mode.catalog import PbrSpec
@@ -15,51 +15,34 @@ from strataiq_studio.models import HitlOverridePatch
 
 GLASS_THICKNESS_M = 0.02
 MIN_PIECE_M = 0.02
-SHADOW_BIAS_M = 0.02
-AMBIENT = 0.68
-SUN_GAIN = 0.5
-FILL_GAIN = 0.16
 PICK_PREFIX = "pick_"
 GLASS_PREFIX = "glass_"
 FURN_PREFIX = "furn_"
-COLLIDER_DECIMALS = 3
+PICK_PBR = PbrSpec("#ffffff", 1.0, 0.0, 0.0)
 
 
 @dataclass
 class CompiledScene:
+    """Unbaked geometry with PBR materials: lighting is applied afterwards by the Blender bake, never here."""
+
     glb: bytes
     mesh_names: list[str]
     triangle_count: int
     pick_shells: dict[str, str]
-    wall_colliders: list[tuple[Point2, Point2]]
     bounds_min: tuple[float, float, float]
     bounds_max: tuple[float, float, float]
-    bake_mode: str = "VERTEX_LIT"
-    warnings: list[str] = field(default_factory=list)
 
 
-def _hex_rgb(value: str) -> np.ndarray:
-    return np.array([int(value[i : i + 2], 16) / 255.0 for i in (1, 3, 5)])
-
-
-def _kelvin_tint(kelvin: int) -> np.ndarray:
-    warm = float(np.clip((6500 - kelvin) / 3500, -1.0, 1.0))
-    return np.array([1.0 + 0.08 * warm, 1.0, 1.0 - 0.12 * warm])
-
-
-def sun_direction(elevation_deg: float, azimuth_deg: float) -> np.ndarray:
-    elevation, azimuth = math.radians(elevation_deg), math.radians(azimuth_deg)
-    return np.array(
-        [math.cos(elevation) * math.sin(azimuth), math.sin(elevation), math.cos(elevation) * math.cos(azimuth)]
+def _apply_material(mesh: trimesh.Trimesh, pbr: PbrSpec) -> None:
+    channels = [int(pbr.base_color[i : i + 2], 16) / 255.0 for i in (1, 3, 5)]
+    mesh.visual = trimesh.visual.TextureVisuals(
+        material=PBRMaterial(
+            baseColorFactor=[*channels, pbr.alpha],
+            metallicFactor=pbr.metallic,
+            roughnessFactor=pbr.roughness,
+            alphaMode="BLEND" if pbr.alpha < 1.0 else "OPAQUE",
+        )
     )
-
-
-@dataclass(frozen=True)
-class _Lighting:
-    sun: np.ndarray
-    tint: np.ndarray
-    exposure: float
-    occluder: RayMeshIntersector | None
 
 
 def _oriented_box(
@@ -151,102 +134,38 @@ def _pbr_for(patch: HitlOverridePatch, target: str, surface_class: str, default:
     return default
 
 
-def _bake(mesh: trimesh.Trimesh, pbr: PbrSpec, lighting: _Lighting) -> None:
-    sun, tint, occluder, exposure = lighting.sun, lighting.tint, lighting.occluder, lighting.exposure
-    mesh.unmerge_vertices()
-    normals = mesh.vertex_normals
-    lambert = np.clip(normals @ sun, 0.0, 1.0)
-    shadow = np.ones(len(mesh.vertices))
-    if occluder is not None and np.any(lambert > 0):
-        origins = mesh.vertices + normals * SHADOW_BIAS_M
-        rays = np.tile(sun, (len(origins), 1))
-        hit = occluder.intersects_any(origins, rays)
-        shadow = np.where(hit, 0.0, 1.0)
-    fill = np.clip(normals @ -np.array([sun[0], 0.0, sun[2]]), 0.0, 1.0)
-    light = (AMBIENT + SUN_GAIN * lambert * shadow + FILL_GAIN * fill)[:, None] * tint[None, :] * exposure
-    rgb = np.clip(_hex_rgb(pbr.base_color)[None, :] * light, 0.0, 1.0)
-    alpha = np.full((len(rgb), 1), pbr.alpha)
-    mesh.visual = trimesh.visual.ColorVisuals(mesh, vertex_colors=(np.hstack([rgb, alpha]) * 255).astype(np.uint8))
-
-
 def compile_scene(spec: DrawingSpec, plan: GeometryPlan, patch: HitlOverridePatch) -> CompiledScene:
-    warnings: list[str] = []
-    walls = {w.id: w for w in spec.walls}
     parts: list[tuple[str, trimesh.Trimesh, PbrSpec]] = []
-    occluders: list[trimesh.Trimesh] = []
     facade = _pbr_for(patch, "facade", "IfcWall", catalog.DEFAULT_WALL_PBR)
     for wall in spec.walls:
         solids, glass = _wall_pieces(wall, spec.openings, plan)
-        for index, piece in enumerate(solids):
-            parts.append((f"wall_{wall.id}_{index}", piece, facade))
-            occluders.append(piece.copy())
-        for pane, opening_id in glass:
-            parts.append((f"{GLASS_PREFIX}{opening_id}", pane, catalog.GLASS_PBR))
+        parts.extend((f"wall_{wall.id}_{index}", piece, facade) for index, piece in enumerate(solids))
+        parts.extend((f"{GLASS_PREFIX}{opening_id}", pane, catalog.GLASS_PBR) for pane, opening_id in glass)
     floor_pbr = _pbr_for(patch, "floors", "IfcSlab", catalog.DEFAULT_FLOOR_PBR)
     ceiling_pbr = _pbr_for(patch, "ceilings", "IfcCovering", catalog.DEFAULT_CEILING_PBR)
-    footprints = [(room.id, [(p[0], p[1]) for p in room.polygon]) for room in spec.rooms]
-    if not footprints:
-        warnings.append("no room polygons in the drawing; slabs use the overall bounds")
-        (x0, y0), (x1, y1) = spec.frame.bounds_min, spec.frame.bounds_max
-        footprints = [("bounds", [(x0, y0), (x1, y0), (x1, y1), (x0, y1)])]
-    for room_id, polygon in footprints:
-        floor = _slab(polygon, -plan.floor_thickness_m, plan.floor_thickness_m)
-        parts.append((f"floor_{room_id}", floor, floor_pbr))
-        occluders.append(floor.copy())
+    for room in spec.rooms:
+        polygon = [(p[0], p[1]) for p in room.polygon]
+        parts.append((f"floor_{room.id}", _slab(polygon, -plan.floor_thickness_m, plan.floor_thickness_m), floor_pbr))
         if plan.ceiling_enabled:
-            ceiling = _slab(polygon, plan.wall_height_m, plan.ceiling_thickness_m)
-            parts.append((f"ceiling_{room_id}", ceiling, ceiling_pbr))
-            occluders.append(ceiling.copy())
-    for name, furniture in _furniture_boxes(spec, patch):
-        parts.append((name, furniture, catalog.FURNITURE_PBR))
-    pick_shells: dict[str, str] = {}
+            parts.append(
+                (f"ceiling_{room.id}", _slab(polygon, plan.wall_height_m, plan.ceiling_thickness_m), ceiling_pbr)
+            )
+    parts.extend((name, furniture, catalog.FURNITURE_PBR) for name, furniture in _furniture_boxes(spec, patch))
+    pick_shells = {unit.id: f"{PICK_PREFIX}{unit.id}" for unit in spec.units_detected}
     for unit in spec.units_detected:
-        shell_name = f"{PICK_PREFIX}{unit.id}"
-        pick_shells[unit.id] = shell_name
-        parts.append(
-            (
-                shell_name,
-                _pick_volume([(p[0], p[1]) for p in unit.polygon], plan.wall_height_m),
-                PbrSpec("#ffffff", 1.0, 0.0, 0.0),
-            )
-        )
+        volume = _pick_volume([(p[0], p[1]) for p in unit.polygon], plan.wall_height_m)
+        parts.append((pick_shells[unit.id], volume, PICK_PBR))
 
-    rig = patch.lighting_rig
-    sun = sun_direction(rig.sun_elevation_deg if rig else 55.0, rig.sun_azimuth_deg if rig else 135.0)
-    tint = _kelvin_tint(rig.room_light_kelvin if rig else 4000)
-    exposure = rig.exposure if rig else 1.0
-    occluder = trimesh.util.concatenate(occluders) if occluders else None
-    occluder_index = RayMeshIntersector(occluder) if occluder is not None else None
-
-    lighting = _Lighting(sun, tint, exposure, occluder_index)
     scene = trimesh.Scene()
-    triangles = 0
     for name, mesh, pbr in parts:
-        if name.startswith(PICK_PREFIX):
-            mesh.unmerge_vertices()
-            mesh.visual = trimesh.visual.ColorVisuals(
-                mesh, vertex_colors=np.tile([255, 255, 255, 0], (len(mesh.vertices), 1)).astype(np.uint8)
-            )
-        else:
-            _bake(mesh, pbr, lighting)
-        triangles += len(mesh.faces)
+        _apply_material(mesh, PICK_PBR if name.startswith(PICK_PREFIX) else pbr)
         scene.add_geometry(mesh, node_name=name, geom_name=name)
-    glb = scene.export(file_type="glb")
     low, high = scene.bounds
-    colliders = [
-        (
-            (round(w.start[0], COLLIDER_DECIMALS), round(w.start[1], COLLIDER_DECIMALS)),
-            (round(w.end[0], COLLIDER_DECIMALS), round(w.end[1], COLLIDER_DECIMALS)),
-        )
-        for w in walls.values()
-    ]
     return CompiledScene(
-        glb=bytes(glb),
+        glb=bytes(scene.export(file_type="glb")),
         mesh_names=[name for name, _, _ in parts],
-        triangle_count=triangles,
+        triangle_count=sum(len(mesh.faces) for _, mesh, _ in parts),
         pick_shells=pick_shells,
-        wall_colliders=colliders,
         bounds_min=(float(low[0]), float(low[1]), float(low[2])),
         bounds_max=(float(high[0]), float(high[1]), float(high[2])),
-        warnings=warnings,
     )

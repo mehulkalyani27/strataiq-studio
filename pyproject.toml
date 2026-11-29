@@ -14,7 +14,6 @@ dependencies = [
   "numpy>=1.26",
   "trimesh>=4.4",
   "mapbox-earcut>=1.0",
-  "rtree>=1.2",
   "httpx>=0.27",
 ]
 
@@ -58,7 +57,7 @@ module = ["ezdxf", "ezdxf.*"]
 implicit_reexport = true
 
 [[tool.mypy.overrides]]
-module = ["ezdxf.*", "shapely.*", "shapely", "ifcopenshell.*", "trimesh.*", "mapbox_earcut.*", "rtree.*"]
+module = ["ezdxf.*", "shapely.*", "shapely", "ifcopenshell.*", "trimesh.*", "mapbox_earcut.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

@@ -1,13 +1,13 @@
 import json
 import logging
 import os
-import tempfile
 from pathlib import Path
 
 from strataiq_studio.constants import EPISODE_TOP_K, HUMAN_SIGNOFF_BOOST, MIN_EPISODE_SIMILARITY, SAME_TOWER_BOOST
 from strataiq_studio.errors import StoragePathError
 from strataiq_studio.memory.locking import file_lock
 from strataiq_studio.memory.models import ArchitecturalSignature, EpisodeRecord, HumanFeedback
+from strataiq_studio.storage.atomic import atomic_write_text
 from strataiq_studio.storage.local_store import ID_PATTERN
 
 logger = logging.getLogger(__name__)
@@ -76,10 +76,7 @@ class EpisodicMemoryStore:
             if target is None:
                 return None
             target.human_feedback = feedback
-            fd, temp_name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.writelines(json.dumps(e.model_dump(mode="json")) + "\n" for e in episodes)
-            Path(temp_name).replace(path)
+            atomic_write_text(path, "".join(json.dumps(e.model_dump(mode="json")) + "\n" for e in episodes))
             return target
 
     def retrieve_similar_episodes(

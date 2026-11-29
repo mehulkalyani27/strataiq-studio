@@ -328,10 +328,6 @@
           },
           "title": "Room Ids",
           "type": "array"
-        },
-        "synthetic": {
-          "title": "Synthetic",
-          "type": "boolean"
         }
       },
       "required": [
@@ -339,8 +335,7 @@
         "name",
         "polygon",
         "centroid",
-        "area_sqm",
-        "synthetic"
+        "area_sqm"
       ],
       "title": "UnitShell",
       "type": "object"
@@ -543,13 +538,6 @@
       "title": "Openings",
       "type": "array"
     },
-    "playable_fallbacks": {
-      "items": {
-        "type": "string"
-      },
-      "title": "Playable Fallbacks",
-      "type": "array"
-    },
     "rooms": {
       "items": {
         "$ref": "#/$defs/Room"
@@ -636,7 +624,6 @@
     "tour",
     "scale",
     "alignment",
-    "playable_fallbacks",
     "design_vibe",
     "bake",
     "assets"

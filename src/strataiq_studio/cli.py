@@ -18,8 +18,6 @@ from strataiq_studio.worker import consume_jobs, run_design_step
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="strataiq-studio")
     subcommands = parser.add_subparsers(dest="command")
-    run_local = subcommands.add_parser("run-local", help="Run the pipeline on a local drawing")
-    run_local.add_argument("input_path")
     subcommands.add_parser("worker", help="Run the Redis queue worker")
     to_spec = subcommands.add_parser("drawing-to-spec", help="Stage 1: .dwg/.dxf -> drawing_spec.md + floorplan.json")
     to_spec.add_argument("drawing_path", type=Path)
@@ -48,9 +46,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     configure_logging()
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command == "run-local":
-        sys.stdout.write(f"run-local not implemented yet: {args.input_path}\n")
-        return 0
     if args.command == "drawing-to-spec":
         settings = Settings()
         workspace = args.workspace or settings.local_storage_root / "workspaces" / "local" / args.drawing_path.stem
