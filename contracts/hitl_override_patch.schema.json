@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HitlOverridePatch",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["material_bindings", "lighting_rig", "staging_assets", "camera_waypoints", "ai_design_audit"],
+  "properties": {
+    "material_bindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["anchor", "surface_class", "preset_id"],
+        "properties": {
+          "anchor": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["global_id", "semantic_path", "centroid"],
+            "properties": {
+              "global_id": { "type": ["string", "null"] },
+              "semantic_path": { "type": ["string", "null"] },
+              "centroid": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/vec3" }] }
+            }
+          },
+          "surface_class": { "type": "string" },
+          "preset_id": { "type": "string" }
+        }
+      }
+    },
+    "lighting_rig": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["hdri_preset", "sun_elevation_deg", "sun_azimuth_deg", "room_light_kelvin", "exposure"],
+          "properties": {
+            "hdri_preset": { "type": "string" },
+            "sun_elevation_deg": { "type": "number" },
+            "sun_azimuth_deg": { "type": "number" },
+            "room_light_kelvin": { "type": "integer" },
+            "exposure": { "type": "number" }
+          }
+        }
+      ]
+    },
+    "staging_assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["room_id", "asset_id", "position_xz", "rotation_deg"],
+        "properties": {
+          "room_id": { "type": "string" },
+          "asset_id": { "type": "string" },
+          "position_xz": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+          "rotation_deg": { "type": "number" }
+        }
+      }
+    },
+    "camera_waypoints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label", "position_xyz", "look_at_xyz"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "position_xyz": { "$ref": "#/$defs/vec3" },
+          "look_at_xyz": { "$ref": "#/$defs/vec3" }
+        }
+      }
+    },
+    "ai_design_audit": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["provider", "model_id", "generated_at_utc", "guardrail_rejections_count", "human_approved"],
+          "properties": {
+            "provider": { "enum": ["DISABLED", "GEMINI_CLI", "API_GEMINI", "API_LITELLM", "LOCAL_VLLM"] },
+            "model_id": { "type": "string" },
+            "generated_at_utc": { "type": "string", "format": "date-time" },
+            "guardrail_rejections_count": { "type": "integer", "minimum": 0 },
+            "human_approved": { "type": "boolean" }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "vec3": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+  }
+}

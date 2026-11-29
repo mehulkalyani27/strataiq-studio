@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FloorPlan",
+  "type": "object",
+  "required": ["units", "origin_rebased", "levels"],
+  "properties": {
+    "units": { "const": "meters" },
+    "origin_rebased": { "type": "boolean" },
+    "levels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "elevation", "walls", "rooms"],
+        "properties": {
+          "id": { "type": "string" },
+          "elevation": { "type": "number" },
+          "walls": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["start", "end", "thickness", "height"],
+              "properties": {
+                "start": { "$ref": "#/$defs/point2" },
+                "end": { "$ref": "#/$defs/point2" },
+                "thickness": { "type": "number", "exclusiveMinimum": 0 },
+                "height": { "type": "number", "exclusiveMinimum": 0 }
+              }
+            }
+          },
+          "openings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "kind", "position", "width"],
+              "properties": {
+                "id": { "type": "string" },
+                "kind": { "enum": ["DOOR", "WINDOW"] },
+                "position": { "$ref": "#/$defs/point2" },
+                "width": { "type": "number", "exclusiveMinimum": 0 }
+              }
+            }
+          },
+          "rooms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "name", "polygon"],
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "polygon": { "type": "array", "minItems": 3, "items": { "$ref": "#/$defs/point2" } }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "point2": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
+  }
+}

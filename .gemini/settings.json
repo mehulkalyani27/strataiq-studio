@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "strataiq_art_director": {
+      "command": "python",
+      "args": ["-m", "strataiq_studio.mcp_server.server"],
+      "env": { "STRATAIQ_JOB_DIR": "$STRATAIQ_JOB_DIR" },
+      "timeout": 30000,
+      "trust": false
+    }
+  }
+}

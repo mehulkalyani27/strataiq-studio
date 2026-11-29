@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RuntimeBundleManifest",
+  "type": "object",
+  "required": ["version", "coordinate_system", "spawn", "bounds", "rooms", "wall_colliders", "pick_shells", "assets"],
+  "properties": {
+    "version": { "type": "string" },
+    "coordinate_system": { "const": "Y_UP_METERS" },
+    "spawn": {
+      "type": "object",
+      "required": ["position", "yaw_degrees"],
+      "properties": {
+        "position": { "$ref": "#/$defs/vec3" },
+        "yaw_degrees": { "type": "number" }
+      }
+    },
+    "bounds": {
+      "type": "object",
+      "required": ["min", "max"],
+      "properties": { "min": { "$ref": "#/$defs/vec3" }, "max": { "$ref": "#/$defs/vec3" } }
+    },
+    "rooms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "polygon"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "polygon": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } }
+        }
+      }
+    },
+    "wall_colliders": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["start", "end"],
+        "properties": {
+          "start": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+          "end": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
+        }
+      }
+    },
+    "pick_shells": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "mesh_name"],
+        "properties": {
+          "id": { "type": "string" },
+          "unit_id": { "type": ["string", "null"] },
+          "mesh_name": { "type": "string" }
+        }
+      }
+    },
+    "assets": {
+      "type": "object",
+      "required": ["lod0_glb", "lod1_glb", "lightmap_ktx2", "lightmap_png"],
+      "properties": {
+        "lod0_glb": { "type": "string" },
+        "lod1_glb": { "type": "string" },
+        "lightmap_ktx2": { "type": "string" },
+        "lightmap_png": { "type": "string" }
+      }
+    }
+  },
+  "$defs": {
+    "vec3": {
+      "type": "object",
+      "required": ["x", "y", "z"],
+      "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "z": { "type": "number" } }
+    }
+  }
+}
