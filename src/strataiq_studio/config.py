@@ -12,10 +12,7 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379"
     queue_name: str = Field(default="strataiq:studio:jobs", validation_alias="STRATAIQ_STUDIO_QUEUE")
     work_dir: Path = Field(default=Path(".work"), validation_alias="STRATAIQ_STUDIO_WORK_DIR")
-    s3_endpoint: str = "http://localhost:9000"
-    s3_bucket: str = Field(default="strataiq", min_length=1)
-    s3_access_key: str = ""
-    s3_secret_key: str = ""
+    local_storage_root: Path = Field(default=Path("/tmp/strataiq-storage"), validation_alias="LOCAL_STORAGE_ROOT")  # noqa: S108
     backend_callback_url: str = "http://localhost:8080/api/v1/jobs"
     sandbox_memory_mb: int = Field(default=4096, gt=0)
     sandbox_timeout_secs: int = Field(default=600, gt=0)
@@ -27,3 +24,7 @@ class Settings(BaseSettings):
     ai_design_timeout_sec: int = Field(default=120, gt=0)
     ai_design_max_turns: int = Field(default=12, gt=0)
     ai_design_max_tokens: int = Field(default=8192, gt=0)
+    mlflow_tracking_uri: str = "http://localhost:5000"
+    mlflow_experiment_name: str = "strataiq-studio-art-director"
+    self_learning_enabled: bool = True
+    memory_llm_enrichment: bool = False

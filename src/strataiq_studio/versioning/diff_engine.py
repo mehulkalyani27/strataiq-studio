@@ -27,9 +27,7 @@ class OverridePatch(BaseModel):
     patch: dict[str, object]
 
 
-def compile_runtime_bundle(
-    base_geometry: JsonObject, overrides: Sequence[OverridePatch]
-) -> JsonObject:
+def compile_runtime_bundle(base_geometry: JsonObject, overrides: Sequence[OverridePatch]) -> JsonObject:
     raise NotImplementedError(f"{len(base_geometry)} / {len(overrides)}")
 
 

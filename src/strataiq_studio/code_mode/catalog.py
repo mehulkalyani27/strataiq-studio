@@ -7,6 +7,19 @@ STRUCTURAL_SURFACE_CLASSES: Final[frozenset[str]] = frozenset(
 OPAQUE_SURFACE_CLASSES: Final[frozenset[str]] = STRUCTURAL_SURFACE_CLASSES | {"IfcCovering"}
 TRANSPARENT_SURFACE_CLASSES: Final[frozenset[str]] = frozenset({"IfcWindow", "IfcDoor"})
 RESTRICTED_FOR_STRUCTURAL_CATEGORIES: Final[frozenset[str]] = frozenset({"glass", "water"})
+FURNISHABLE_ROOM_TYPES: Final[frozenset[str]] = frozenset({"living", "bedroom", "dining"})
+
+_ROOM_TYPE_KEYWORDS: Final[tuple[tuple[str, str], ...]] = (
+    ("living", "living"),
+    ("lounge", "living"),
+    ("bed", "bedroom"),
+    ("master", "bedroom"),
+    ("dining", "dining"),
+    ("kitchen", "kitchen"),
+    ("bath", "bathroom"),
+    ("toilet", "bathroom"),
+    ("wc", "bathroom"),
+)
 
 
 @dataclass(frozen=True)
@@ -23,6 +36,7 @@ class StagingAssetSpec:
     label: str
     width_m: float
     depth_m: float
+    room_types: frozenset[str]
 
 
 MATERIAL_PRESETS: Final[tuple[MaterialPreset, ...]] = (
@@ -42,12 +56,12 @@ MATERIAL_PRESETS: Final[tuple[MaterialPreset, ...]] = (
 )
 
 STAGING_ASSETS: Final[tuple[StagingAssetSpec, ...]] = (
-    StagingAssetSpec("sofa_3_seater", "3-seater sofa", 2.1, 0.95),
-    StagingAssetSpec("coffee_table", "Coffee table", 1.1, 0.6),
-    StagingAssetSpec("bed_queen", "Queen bed", 1.6, 2.1),
-    StagingAssetSpec("wardrobe_2_door", "2-door wardrobe", 1.2, 0.6),
-    StagingAssetSpec("dining_table_4", "4-seat dining table", 1.4, 0.9),
-    StagingAssetSpec("tv_unit", "TV unit", 1.6, 0.4),
+    StagingAssetSpec("sofa_3_seater", "3-seater sofa", 2.1, 0.95, frozenset({"living"})),
+    StagingAssetSpec("coffee_table", "Coffee table", 1.1, 0.6, frozenset({"living"})),
+    StagingAssetSpec("bed_queen", "Queen bed", 1.6, 2.1, frozenset({"bedroom"})),
+    StagingAssetSpec("wardrobe_2_door", "2-door wardrobe", 1.2, 0.6, frozenset({"bedroom"})),
+    StagingAssetSpec("dining_table_4", "4-seat dining table", 1.4, 0.9, frozenset({"dining", "living"})),
+    StagingAssetSpec("tv_unit", "TV unit", 1.6, 0.4, frozenset({"living", "bedroom"})),
 )
 
 HDRI_PRESETS: Final[tuple[str, ...]] = ("studio_soft", "overcast_day", "golden_hour", "clear_noon")
@@ -66,3 +80,12 @@ def get_staging_asset(asset_id: str) -> StagingAssetSpec | None:
 
 def list_presets(category: str | None = None) -> list[MaterialPreset]:
     return [p for p in MATERIAL_PRESETS if category is None or p.category == category]
+
+
+def list_assets(room_type: str | None = None) -> list[StagingAssetSpec]:
+    return [a for a in STAGING_ASSETS if room_type is None or room_type in a.room_types]
+
+
+def room_type_of(room_name: str) -> str:
+    lowered = room_name.lower()
+    return next((room_type for keyword, room_type in _ROOM_TYPE_KEYWORDS if keyword in lowered), "other")
