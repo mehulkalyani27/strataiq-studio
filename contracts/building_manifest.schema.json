@@ -2,24 +2,6 @@
   "$defs": {
     "ManifestSlot": {
       "properties": {
-        "alignment_offset_xy": {
-          "maxItems": 2,
-          "minItems": 2,
-          "prefixItems": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "number"
-            }
-          ],
-          "title": "Alignment Offset Xy",
-          "type": "array"
-        },
-        "alignment_source": {
-          "title": "Alignment Source",
-          "type": "string"
-        },
         "ceiling_height_m": {
           "title": "Ceiling Height M",
           "type": "number"
@@ -52,10 +34,6 @@
           ],
           "title": "Template Id"
         },
-        "unit_prefix": {
-          "title": "Unit Prefix",
-          "type": "string"
-        },
         "units": {
           "items": {
             "$ref": "#/$defs/ManifestUnit"
@@ -76,9 +54,6 @@
         "z_elevation_m",
         "floor_height_m",
         "ceiling_height_m",
-        "alignment_offset_xy",
-        "alignment_source",
-        "unit_prefix",
         "units"
       ],
       "title": "ManifestSlot",
@@ -207,7 +182,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "What the web client loads: the whole tower as slots (stable elevations) instancing shared templates.",
+  "description": "What the web client loads (written by the backend): the building's floors and the template they show.",
   "properties": {
     "coordinate_system": {
       "default": "Y_UP_METERS",
@@ -240,7 +215,7 @@
       "$ref": "#/$defs/ManifestTower"
     },
     "version": {
-      "default": "1",
+      "default": "2",
       "title": "Version",
       "type": "string"
     }

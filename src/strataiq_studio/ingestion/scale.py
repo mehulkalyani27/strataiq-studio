@@ -47,17 +47,9 @@ def _score(factor: float, extent: float, door_radius: float | None, header_facto
     return score + (HEADER_PRIOR if factor == header_factor else 0.0)
 
 
-def detect_scale(header_units: int, prims: Primitives, overall_length_m: float | None) -> tuple[ScaleInfo, list[str]]:
+def detect_scale(header_units: int, prims: Primitives) -> tuple[ScaleInfo, list[str]]:
     """Meters per drawing unit from the header, cross-checked against the geometry's own plausible dimensions."""
     extent = structure_extent(prims)
-    if overall_length_m and extent > 0:
-        info = ScaleInfo(
-            factor_to_m=overall_length_m / extent,
-            method=ScaleMethod.USER_LENGTH,
-            confidence=1.0,
-            needs_confirmation=False,
-        )
-        return info, []
     header_factor = INSUNITS_TO_METERS.get(header_units)
     door_radius = _door_swing_radius(prims)
     candidates = list(dict.fromkeys(([header_factor] if header_factor else []) + list(CANDIDATE_FACTORS)))

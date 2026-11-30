@@ -3,7 +3,7 @@ import logging
 import httpx
 
 from strataiq_studio.config import Settings
-from strataiq_studio.tower.models import FloorIngestJob, TemplateCompletion
+from strataiq_studio.tower.models import BuildingIngestJob, TemplateCompletion
 
 logger = logging.getLogger(__name__)
 CALLBACK_TIMEOUT_SECS = 10.0
@@ -11,7 +11,7 @@ CALLBACK_TIMEOUT_SECS = 10.0
 
 async def post_completion(
     settings: Settings,
-    job: FloorIngestJob,
+    job: BuildingIngestJob,
     completion: TemplateCompletion,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> bool:

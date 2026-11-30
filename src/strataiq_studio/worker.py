@@ -13,8 +13,8 @@ from strataiq_studio.memory.enrichment import enrich_active_rules
 from strataiq_studio.memory.feedback import HitlFeedbackMessage, memory_engine_for, process_feedback
 from strataiq_studio.observability.mlflow_tracker import MlflowRunTracker
 from strataiq_studio.tower.callback import post_completion
-from strataiq_studio.tower.ingest import run_floor_ingest
-from strataiq_studio.tower.models import FloorIngestJob, TemplateCompletion
+from strataiq_studio.tower.ingest import run_building_ingest
+from strataiq_studio.tower.models import BUILDING_INGEST_JOB_TYPE, BuildingIngestJob, TemplateCompletion
 
 logger = logging.getLogger(__name__)
 
@@ -66,18 +66,18 @@ async def handle_job_message(payload: str, settings: Settings) -> None:
     except json.JSONDecodeError:
         logger.warning("discarding a job message that is not JSON")
         return
-    if message.get("job_type") != "FLOOR_TEMPLATE_INGEST":
-        logger.warning("unknown job type: %s", message.get("job_type"))
+    if not isinstance(message, dict) or message.get("job_type") != BUILDING_INGEST_JOB_TYPE:
+        logger.warning("discarding a job message of unknown type: %s", payload[:200])
         return
     try:
-        job = FloorIngestJob.model_validate(message)
+        job = BuildingIngestJob.model_validate(message)
     except ValueError as error:
-        logger.warning("discarding an invalid floor ingest job: %s", error)
+        logger.warning("discarding an invalid building ingest job: %s", error)
         return
     try:
-        completion = await run_floor_ingest(job, settings)
+        completion = await run_building_ingest(job, settings)
     except Exception as error:  # noqa: BLE001
-        logger.exception("floor ingest %s failed", job.job_id)
+        logger.exception("building ingest %s failed", job.job_id)
         completion = TemplateCompletion(status="FAILED", error=f"{type(error).__name__}: {error}"[:MAX_ERROR_CHARS])
     await post_completion(settings, job, completion)
 
@@ -99,17 +99,6 @@ async def consume_jobs(settings: Settings) -> None:
             if str(queue) == FEEDBACK_QUEUE_NAME:
                 await handle_feedback_payload(str(payload), settings)
                 continue
-            if str(payload).lstrip().startswith("{"):
-                await handle_job_message(str(payload), settings)
-                continue
-            try:
-                await process_job(str(payload), settings)
-            except NotImplementedError:
-                logger.warning("job %s skipped: pipeline stages are not implemented yet", payload)
+            await handle_job_message(str(payload), settings)
     finally:
         await client.aclose()
-
-
-async def process_job(job_id: str, settings: Settings) -> None:
-    logger.info("processing job %s", job_id)
-    raise NotImplementedError(settings.queue_name)

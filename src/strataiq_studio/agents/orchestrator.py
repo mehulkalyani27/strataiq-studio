@@ -46,7 +46,6 @@ from strataiq_studio.memory.models import ArchitecturalSignature, EpisodeRecord
 from strataiq_studio.memory.signature import extract_signature
 from strataiq_studio.models import AiDesignAudit, FloorPlan, HitlOverridePatch, PersonaAuditSummary
 from strataiq_studio.observability.mlflow_tracker import RunTracker
-from strataiq_studio.tower.style import enforce_tower_lighting, seed_tower_style
 
 logger = logging.getLogger(__name__)
 
@@ -64,11 +63,11 @@ def _load_drawing(job_dir: Path, raw_floorplan: dict[str, Any]) -> DrawingSpec |
     return DrawingSpec.model_validate(raw) if isinstance(raw, dict) else None
 
 
-LOW_VALUE_SECTIONS = ("Layers", "Annotations", "Machine-readable")
+LOW_VALUE_SECTIONS = ("Layers", "Annotations", "Machine-readable", "Property sets", "Quantities", "Slab boundaries")
 
 
 def _prioritised(markdown: str) -> str:
-    """Rooms, openings and walls matter most to the personas; layer inventory, raw text and the JSON twin go first."""
+    """Rooms, openings and walls matter most to the personas; layers, raw text, BIM data and the twin go first."""
     sections = re.split(r"(?m)^(?=## )", markdown)
     kept = [s for s in sections if not any(key in s.split("\n", 1)[0] for key in LOW_VALUE_SECTIONS)]
     return "".join(kept)[:MAX_DRAWING_MARKDOWN_CHARS]
@@ -144,7 +143,6 @@ def _build_context(
     if state.drawing_markdown:
         context["DRAWING_SPEC_MD"] = state.drawing_markdown
     context.update(MemoryEngine.persona_context(persona.persona_id, state.recall))
-    context["TOWER_STYLE_CANON"] = state.ctx.tower_style or {}
     if feedback:
         context["critic_feedback"] = feedback
     if previous_rejections or previous_error:
@@ -355,10 +353,9 @@ class DesignOrchestrator:
         floorplan = FloorPlan.model_validate(raw_floorplan)
         drawing = _load_drawing(ctx.job_dir, raw_floorplan)
         sdk = StrataSceneSDK(floorplan, drawing=drawing)
-        seed_tower_style(sdk, ctx.tower_style)
         signature = extract_signature(floorplan)
         recall = (
-            self._memory.recall(ctx.tenant_id, signature, tower_id=ctx.tower_id)
+            self._memory.recall(ctx.tenant_id, signature)
             if self._memory and self._self_learning_enabled
             else MemoryRecall()
         )
@@ -385,7 +382,7 @@ class DesignOrchestrator:
         lineage.set_inputs(ctx.source_drawing_sha256, sha256_json(raw_floorplan), sha256_json(ctx.policy_snapshot))
         for step in state.steps:
             lineage.add_step(step)
-        design_patch = enforce_tower_lighting(sdk.patch, ctx.tower_style)
+        design_patch = sdk.patch
         if design_patch.lighting_rig is None:
             raise PipelineExecutionError(persona_defs.LIGHTING_DIRECTOR, "no lighting rig was set")
         if not design_patch.camera_waypoints:
@@ -462,7 +459,6 @@ class DesignOrchestrator:
                 tenant_id=ctx.tenant_id,
                 project_id=ctx.project_id,
                 job_id=ctx.job_id,
-                tower_id=ctx.tower_id,
                 architectural_signature=signature,
                 ai_patch_snapshot=patch,
                 critic_score=critic.overall,

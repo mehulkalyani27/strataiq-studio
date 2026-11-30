@@ -3,7 +3,7 @@ from pathlib import Path
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from strataiq_studio.models import AgentProvider, RetentionMode
+from strataiq_studio.models import AgentProvider
 
 
 class Settings(BaseSettings):
@@ -11,12 +11,7 @@ class Settings(BaseSettings):
 
     redis_url: str = "redis://localhost:6379"
     queue_name: str = Field(default="strataiq:studio:jobs", validation_alias="STRATAIQ_STUDIO_QUEUE")
-    work_dir: Path = Field(default=Path(".work"), validation_alias="STRATAIQ_STUDIO_WORK_DIR")
     local_storage_root: Path = Field(default=Path("/tmp/strataiq-storage"), validation_alias="LOCAL_STORAGE_ROOT")  # noqa: S108
-    backend_callback_url: str = "http://localhost:8080/api/v1/jobs"
-    sandbox_memory_mb: int = Field(default=4096, gt=0)
-    sandbox_timeout_secs: int = Field(default=600, gt=0)
-    source_retention_mode: RetentionMode = RetentionMode.EPHEMERAL_AUTO_PURGE
     agent_provider: AgentProvider = AgentProvider.DISABLED
     claude_cli_bin: str = "claude"
     claude_model: str | None = None

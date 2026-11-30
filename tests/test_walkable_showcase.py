@@ -14,13 +14,12 @@ from strataiq_studio.geometry.compiler import CompiledScene, compile_scene
 from strataiq_studio.geometry.lighting import LightingSpec, resolve_lighting
 from strataiq_studio.geometry.plan import GeometryPlan
 from strataiq_studio.geometry.viewer_config import AmbientMood, ViewerExperienceConfig
-from strataiq_studio.ingestion.dwg_dxf_to_markdown import SpecArtifacts, convert_drawing_to_spec
+from strataiq_studio.ingestion.extract import SpecArtifacts, extract_drawing_spec
 from strataiq_studio.ingestion.sample_dxf import build_sample_floor_dxf
 from strataiq_studio.models import FloorPlan, HitlOverridePatch, LightingRig, StagingAsset
 from strataiq_studio.webview.exporter import (
     build_runtime_data,
     export_walkable_showcase,
-    floors_for_range,
     render_html,
     walk_colliders,
 )
@@ -45,7 +44,7 @@ def load_scene(scene: CompiledScene) -> trimesh.Scene:
 def artifacts(tmp_path_factory: pytest.TempPathFactory) -> SpecArtifacts:
     root = tmp_path_factory.mktemp("showcase")
     dxf = build_sample_floor_dxf(root / "plan.dxf", variant="2bhk")
-    return convert_drawing_to_spec(dxf, root / "ws")
+    return extract_drawing_spec(dxf, root / "ws")
 
 
 @pytest.fixture(scope="module")
@@ -170,22 +169,24 @@ def test_html_is_self_contained_and_safe(tmp_path: Path, artifacts: SpecArtifact
         scene,
         config,
         HitlOverridePatch(),
-        floors_for_range(1, 3),
         lighting_for(artifacts, scene),
+        {},
     )
     html = paths["walkable_html"].read_text(encoding="utf-8")
     assert not re.findall(r'(?:src|href)=["\']?https?://', html) and "<link" not in html
     assert "Content-Security-Policy" in html and "connect-src 'none'" in html and "default-src 'none'" in html
     assert html.count("<script") == 2 and paths["scene_glb"].read_bytes() == scene.glb
     data = json.loads(re.search(r'id="strataiq-data">(.*?)</script>', html, re.S).group(1))  # type: ignore[union-attr]
-    assert data["config"]["ambient_mood"] == "GOLDEN_HOUR" and len(data["floors"]) == 3 and data["tour"]
+    assert data["config"]["ambient_mood"] == "GOLDEN_HOUR" and len(data["floors"]) == 1 and data["tour"]
+    assert data["floors"][0]["node"] == "storey_node_storey_01" and data["floors"][0]["colliders"]
+    assert data["manifest"]["spawn"]["floor"] == "storey_01" and data["tour"][0]["floor"] == "storey_01"
     assert data["lighting"]["sun"]["intensity"] > 0 and data["lighting"]["shadow"]["map_size"] == 2048
 
 
 def test_html_escapes_hostile_text(artifacts: SpecArtifacts, scene: CompiledScene) -> None:
     config = ViewerExperienceConfig.model_validate({"welcome": {"title": "Fine & dandy"}})
     data = build_runtime_data(
-        artifacts.spec, scene, config, HitlOverridePatch(), floors_for_range(1, 1), lighting_for(artifacts, scene)
+        artifacts.spec, scene, config, HitlOverridePatch(), lighting_for(artifacts, scene), {}
     )
     data["config"]["welcome"]["title"] = "</script><img src=x onerror=alert(1)>"
     html = render_html(data, "<b>x</b>")
@@ -193,7 +194,7 @@ def test_html_escapes_hostile_text(artifacts: SpecArtifacts, scene: CompiledScen
 
 
 def test_walkers_can_pass_through_doors_but_not_walls(artifacts: SpecArtifacts) -> None:
-    colliders = walk_colliders(artifacts.spec)
+    colliders = walk_colliders(artifacts.spec, "storey_01")
     full = sum(w.length_m for w in artifacts.spec.walls)
     blocked = sum(((c["x1"] - c["x0"]) ** 2 + (c["z1"] - c["z0"]) ** 2) ** 0.5 for c in colliders)
     doors = sum(o.width_m for o in artifacts.spec.openings if o.kind == "DOOR" and o.host_wall_id)

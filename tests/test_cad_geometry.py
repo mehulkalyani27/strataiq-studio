@@ -61,7 +61,7 @@ def test_scale_follows_the_geometry_not_just_the_header(units: int, scale: float
         msp.add_arc((offset * scale, 0), 0.9 * scale, 0, 90)
         msp.add_line((offset * scale, 0), (offset * scale, 0.9 * scale))
     prims = cad.extract_primitives(document)
-    info, notes = detect_scale(units, prims, None)
+    info, notes = detect_scale(units, prims)
     assert info.factor_to_m == pytest.approx(1.0 / scale, rel=1e-3) and not info.needs_confirmation
     assert notes == []
 
@@ -77,7 +77,7 @@ def test_a_header_that_contradicts_the_geometry_is_overruled_with_a_note() -> No
     for offset in (2.0, 6.0, 10.0):
         msp.add_arc((offset, 0), 0.9, 0, 90)
         msp.add_line((offset, 0), (offset, 0.9))
-    info, notes = detect_scale(4, cad.extract_primitives(document), None)
+    info, notes = detect_scale(4, cad.extract_primitives(document))
     assert info.factor_to_m == 1.0 and info.method.value == "INFERRED"
     assert any("header says millimetres" in note for note in notes)
 

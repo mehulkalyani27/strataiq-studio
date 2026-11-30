@@ -8,21 +8,17 @@ import ezdxf
 import pytest
 from shapely.geometry import Polygon
 
-from strataiq_studio.errors import DrawingParseError, UnsupportedSourceFormatError
-from strataiq_studio.ingestion.dwg_dxf_to_markdown import (
-    ODA_ENV_VAR,
-    SpecArtifacts,
-    convert_drawing_to_spec,
-    spec_twin_sha256,
-)
+from strataiq_studio.errors import PipelineExecutionError, SourceValidationError
+from strataiq_studio.ingestion.dwg_converter import ODA_ENV_VAR
 from strataiq_studio.ingestion.dxf_parser import parse_dxf
+from strataiq_studio.ingestion.extract import SpecArtifacts, extract_drawing_spec, spec_twin_sha256
 from strataiq_studio.ingestion.sample_dxf import build_sample_floor_dxf
 
 
 @pytest.fixture
 def spec_2bhk(tmp_path: Path) -> SpecArtifacts:
     drawing = build_sample_floor_dxf(tmp_path / "flat.dxf", variant="2bhk")
-    return convert_drawing_to_spec(drawing, tmp_path / "ws")
+    return extract_drawing_spec(drawing, tmp_path / "ws")
 
 
 def test_wall_thickness_is_measured_from_the_two_drawn_faces(spec_2bhk: SpecArtifacts) -> None:
@@ -72,7 +68,9 @@ def test_markdown_contains_every_extracted_fact(spec_2bhk: SpecArtifacts) -> Non
         assert all(f"({x:.3f}, {z:.3f})" in markdown for x, z in room.polygon)
     for annotation in spec.annotations:
         assert annotation.text in markdown
-    assert "## 7. Room schedule" in markdown and "## 5. Walls" in markdown
+    assert "## 12. Room schedule (IfcSpace)" in markdown and "## 8. Walls" in markdown
+    assert "## 1. ISO 19650 information container" in markdown and "## 4. Spatial hierarchy (ISO 16739-1)" in markdown
+    assert spec.container.source_sha256 in markdown and spec.container.container_id in markdown
     assert spec_twin_sha256(spec) in markdown
 
 
@@ -84,8 +82,8 @@ def test_floorplan_json_is_the_exact_twin_and_still_a_valid_floorplan(spec_2bhk:
 
 
 def test_drawing_origin_and_units_do_not_change_the_local_spec(tmp_path: Path) -> None:
-    near = convert_drawing_to_spec(build_sample_floor_dxf(tmp_path / "a.dxf", variant="2bhk"), tmp_path / "wa").spec
-    far = convert_drawing_to_spec(
+    near = extract_drawing_spec(build_sample_floor_dxf(tmp_path / "a.dxf", variant="2bhk"), tmp_path / "wa").spec
+    far = extract_drawing_spec(
         build_sample_floor_dxf(tmp_path / "b.dxf", variant="2bhk", drawing_units="mm", origin=(1200.0, 800.0)),
         tmp_path / "wb",
     ).spec
@@ -176,12 +174,12 @@ def test_dwg_without_the_converter_explains_how_to_proceed(tmp_path: Path, monke
     monkeypatch.setenv("PATH", str(tmp_path))
     dwg = tmp_path / "plan.dwg"
     dwg.write_bytes(b"AC1032 not really")
-    from strataiq_studio.ingestion import dwg_dxf_to_markdown as module  # noqa: PLC0415
+    from strataiq_studio.ingestion import dwg_converter as module  # noqa: PLC0415
 
     monkeypatch.setattr(module, "ODA_MACOS_PATHS", ())
     monkeypatch.setattr(module, "LIBREDWG_PATHS", ())
-    with pytest.raises(UnsupportedSourceFormatError, match=r"brew install libredwg"):
-        convert_drawing_to_spec(dwg, tmp_path / "ws")
+    with pytest.raises(PipelineExecutionError, match=r"brew install libredwg"):
+        extract_drawing_spec(dwg, tmp_path / "ws")
 
 
 def test_dwg_is_converted_through_libredwg_when_oda_is_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -191,14 +189,14 @@ def test_dwg_is_converted_through_libredwg_when_oda_is_absent(tmp_path: Path, mo
         f"#!{sys.executable}\nimport shutil, sys\nshutil.copy({str(source)!r}, sys.argv[sys.argv.index('-o') + 1])\n"
     )
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    from strataiq_studio.ingestion import dwg_dxf_to_markdown as module  # noqa: PLC0415
+    from strataiq_studio.ingestion import dwg_converter as module  # noqa: PLC0415
 
     monkeypatch.setenv(ODA_ENV_VAR, str(tmp_path / "absent"))
     monkeypatch.setattr(module, "ODA_MACOS_PATHS", ())
     monkeypatch.setenv(module.LIBREDWG_ENV_VAR, str(script))
     dwg = tmp_path / "plan.dwg"
     dwg.write_bytes(b"AC1015 stand-in")
-    artifacts = convert_drawing_to_spec(dwg, tmp_path / "ws")
+    artifacts = extract_drawing_spec(dwg, tmp_path / "ws")
     assert artifacts.spec.source.converted_from == "plan.dwg" and artifacts.spec.totals.room_count == 6
     assert dwg.read_bytes() == b"AC1015 stand-in"
 
@@ -208,7 +206,7 @@ def test_dwg_is_converted_through_oda_and_recorded(tmp_path: Path, monkeypatch: 
     monkeypatch.setenv(ODA_ENV_VAR, str(_fake_oda(tmp_path, source)))
     dwg = tmp_path / "plan.dwg"
     dwg.write_bytes(b"AC1032 stand-in")
-    artifacts = convert_drawing_to_spec(dwg, tmp_path / "ws")
+    artifacts = extract_drawing_spec(dwg, tmp_path / "ws")
     args = json.loads((tmp_path / "oda_args.json").read_text())
     assert args[2:6] == ["ACAD2018", "DXF", "0", "1"] and args[6] == "plan.dwg"
     assert artifacts.spec.source.converted_from == "plan.dwg" and artifacts.spec.totals.room_count == 6
@@ -216,9 +214,26 @@ def test_dwg_is_converted_through_oda_and_recorded(tmp_path: Path, monkeypatch: 
 
 
 def test_bad_inputs_fail_clearly(tmp_path: Path) -> None:
-    with pytest.raises(UnsupportedSourceFormatError):
-        convert_drawing_to_spec(tmp_path / "model.ifc", tmp_path / "ws")
+    fake = tmp_path / "model.ifc"
+    fake.write_text("solid cube\nendsolid")
+    with pytest.raises(SourceValidationError, match="ISO-10303-21"):
+        extract_drawing_spec(fake, tmp_path / "ws")
     broken = tmp_path / "broken.dxf"
     broken.write_text("not a dxf at all")
-    with pytest.raises(DrawingParseError):
-        convert_drawing_to_spec(broken, tmp_path / "ws")
+    with pytest.raises(SourceValidationError, match="ASCII DXF"):
+        extract_drawing_spec(broken, tmp_path / "ws")
+
+
+def test_a_2d_drawing_maps_onto_a_single_derived_storey(spec_2bhk: SpecArtifacts) -> None:
+    spec = spec_2bhk.spec
+    storey = spec.spatial.storeys[0]
+    assert spec.spatial.derived and len(spec.spatial.storeys) == 1 and storey.floor_number == 1
+    assert storey.space_ids == [r.id for r in spec.rooms]
+    assert {w.storey_id for w in spec.walls} == {o.storey_id for o in spec.openings} == {storey.id}
+    assert all(w.height_m is None and w.base_m is None for w in spec.walls)
+    assert spec.source.format == "DXF" and spec.container.container_id == f"SIQ-{spec.source.sha256[:12].upper()}"
+    schedule = {e.ifc_class: e.count for e in spec.element_schedule}
+    assert schedule["IfcWall"] == len(spec.walls) and schedule["IfcSpace"] == len(spec.rooms)
+    assert schedule["IfcDoor"] + schedule["IfcWindow"] == len(spec.openings)
+    doors = [t for t in spec.topology if t.kind == "DOOR"]
+    assert doors and all(1 <= len(t.room_ids) <= 2 for t in doors) and any(len(t.room_ids) == 2 for t in doors)

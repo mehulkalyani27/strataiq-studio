@@ -1,53 +1,39 @@
-import json
-import logging
 from pathlib import Path
 from typing import Any
 
 from strataiq_studio.agents.models import DesignJobContext
 from strataiq_studio.agents.orchestrator import DesignOrchestrator
 from strataiq_studio.config import Settings
-from strataiq_studio.constants import (
-    DRAWING_SPEC_FILENAME,
-    FLOORPLAN_FILENAME,
-    HITL_PATCH_FILENAME,
-    LINEAGE_FILENAME,
-    SLAB_THICKNESS_M,
-)
-from strataiq_studio.contracts import validate_against_contract
-from strataiq_studio.errors import PipelineExecutionError, UnsupportedSourceFormatError
+from strataiq_studio.constants import DRAWING_SPEC_FILENAME, FLOORPLAN_FILENAME, HITL_PATCH_FILENAME, LINEAGE_FILENAME
+from strataiq_studio.errors import PipelineExecutionError
 from strataiq_studio.geometry.scene_plan import SCENE_PLAN_FILENAME
-from strataiq_studio.ingestion.drawing_spec import build_drawing_spec, render_markdown
-from strataiq_studio.ingestion.dwg_dxf_to_markdown import convert_dwg_to_dxf, spec_twin_sha256
-from strataiq_studio.ingestion.dxf_parser import parse_dxf
-from strataiq_studio.ingestion.preflight import validate_drawing
-from strataiq_studio.ingestion.source_format import SourceFormat, detect_source_format
-from strataiq_studio.lineage.tracker import sha256_file, sha256_json
+from strataiq_studio.ingestion.datum import split_walls_at_doors
+from strataiq_studio.ingestion.extract import SpecArtifacts, extract_drawing_spec
+from strataiq_studio.ingestion.spec_models import DrawingSpec, SpecStorey
+from strataiq_studio.lineage.tracker import sha256_json
 from strataiq_studio.llm.base import LlmRuntimeProvider
 from strataiq_studio.llm.factory import get_llm_provider
 from strataiq_studio.memory.feedback import memory_engine_for
-from strataiq_studio.models import Bounds, FloorPlan, HitlOverridePatch, Spawn, Vec3, WallCollider
+from strataiq_studio.models import Bounds, HitlOverridePatch, Level, Spawn, Vec3, WallCollider
 from strataiq_studio.observability.mlflow_tracker import MlflowRunTracker
-from strataiq_studio.storage.atomic import atomic_write_text
 from strataiq_studio.storage.local_store import LocalArtifactStore
-from strataiq_studio.tower.alignment import compute_alignment
-from strataiq_studio.tower.geometry import bbox_center, rebase_to_datum, split_walls_at_doors
 from strataiq_studio.tower.models import (
     BakeState,
-    FloorIngestJob,
-    FloorScope,
+    BuildingIngestJob,
+    DerivedBuilding,
+    DerivedStorey,
     TemplateCompletion,
+    TemplateLevel,
     TemplateManifest,
+    UnitShellSummary,
 )
 from strataiq_studio.tower.playable import build_playable
-from strataiq_studio.tower.showcase import build_showcase
-from strataiq_studio.tower.style import TowerStyleCanon, TowerStyleStore
+from strataiq_studio.tower.showcase import ShowcaseResult, build_showcase
 
-logger = logging.getLogger(__name__)
 MANIFEST_FILENAME = "template_manifest.json"
-DEFAULT_VIBE = "Warm, modern, family-friendly residence"
-
-
+DESIGN_BRIEF = "Warm, modern, family-friendly residence"
 PROVENANCE_FIELDS = frozenset({"persona_id", "lineage_step_id"})
+BUNDLE_FILES = (FLOORPLAN_FILENAME, HITL_PATCH_FILENAME, LINEAGE_FILENAME, SCENE_PLAN_FILENAME, DRAWING_SPEC_FILENAME)
 
 
 def _strip_provenance(value: Any) -> Any:  # noqa: ANN401
@@ -67,40 +53,36 @@ def template_version(template_id: str) -> str:
     return f"tpl_{template_id}"
 
 
-def load_template_manifest(
-    store: LocalArtifactStore, tenant_id: str, tower_id: str, template_id: str
-) -> TemplateManifest | None:
-    path = store.bundle_dir(tenant_id, tower_id, template_version(template_id)) / MANIFEST_FILENAME
-    return TemplateManifest.model_validate_json(path.read_text(encoding="utf-8")) if path.is_file() else None
+def _brief(spec: DrawingSpec) -> str:
+    storeys = len(spec.walkable_storeys())
+    return (
+        f"{DESIGN_BRIEF}. Building: {spec.spatial.building.name}, {storeys} walkable storey(s), {spec.source.format}."
+    )
 
 
-def _manifest_bounds(plan: FloorPlan, ceiling_height_m: float) -> Bounds:
-    level = plan.levels[0]
-    xs = [p[0] for w in level.walls for p in (w.start, w.end)] + [p[0] for r in level.rooms for p in r.polygon]
-    zs = [p[1] for w in level.walls for p in (w.start, w.end)] + [p[1] for r in level.rooms for p in r.polygon]
-    return Bounds(min=Vec3(x=min(xs), y=0.0, z=min(zs)), max=Vec3(x=max(xs), y=ceiling_height_m, z=max(zs)))
-
-
-async def _design(  # noqa: PLR0913, PLR0917
-    job: FloorIngestJob, settings: Settings, job_dir: Path, source_sha: str, canon: TowerStyleCanon | None,
-    llm: LlmRuntimeProvider | None,
-) -> HitlOverridePatch:  # fmt: skip
+async def _design(
+    job: BuildingIngestJob, settings: Settings, artifacts: SpecArtifacts, job_dir: Path, llm: LlmRuntimeProvider | None
+) -> HitlOverridePatch:
     provider = llm if llm is not None else get_llm_provider(settings)
     if provider is None:
         raise PipelineExecutionError(
             "design", "AGENT_PROVIDER is DISABLED; the design stage needs CLAUDE_CLI (or LOCAL_VLLM once implemented)"
         )
-    brief = f"{job.design_vibe or DEFAULT_VIBE}. Template: {job.label or f'floors {job.floor_start}-{job.floor_end}'}."
+    spec = artifacts.spec
     ctx = DesignJobContext(
-        job_id=job.job_id, tenant_id=job.tenant_id, project_id=job.tower_id, job_dir=job_dir, brief=brief,
-        source_drawing_sha256=source_sha, tower_id=job.tower_id,
+        job_id=job.job_id,
+        tenant_id=job.tenant_id,
+        project_id=job.tower_id,
+        job_dir=job_dir,
+        brief=_brief(spec),
+        source_drawing_sha256=spec.source.sha256,
         policy_snapshot={
             "agent_provider": provider.provider.value,
             "template_id": job.template_id,
-            "tower_style_sha256": sha256_json(canon.model_dump(mode="json")) if canon else None,
+            "source_format": spec.source.format,
+            "schema_version": spec.source.schema_version,
         },
-        tower_style=canon.model_dump(mode="json") if canon else None,
-    )  # fmt: skip
+    )
     orchestrator = DesignOrchestrator(
         provider,
         tracker=MlflowRunTracker(
@@ -113,88 +95,77 @@ async def _design(  # noqa: PLR0913, PLR0917
     return HitlOverridePatch.model_validate_json((job_dir / HITL_PATCH_FILENAME).read_text(encoding="utf-8"))
 
 
-async def run_floor_ingest(
-    job: FloorIngestJob, settings: Settings, *, llm: LlmRuntimeProvider | None = None
-) -> TemplateCompletion:
-    """Drawing -> datum-centred template with alignment, design patch and a runtime manifest."""
-    store = LocalArtifactStore(settings.local_storage_root)
-    if job.scope is FloorScope.FULL_BUILDING_3D or detect_source_format(Path(job.upload_filename)) not in {
-        SourceFormat.DXF,
-        SourceFormat.DWG,
-    }:
-        raise UnsupportedSourceFormatError(
-            "Only 2D DWG/DXF floor plans are supported so far; "
-            "IFC/FBX storey slicing (FULL_BUILDING_3D) is not implemented yet"
-        )
-    upload = store.read_upload(job.tenant_id, job.tower_id, job.upload_filename)
-    ceiling = round(job.default_floor_height_m - SLAB_THICKNESS_M, 3)
-    job_dir = store.workspace_dir(job.tenant_id, job.job_id)
-    job_dir.mkdir(parents=True, exist_ok=True)
-    working = convert_dwg_to_dxf(upload, job_dir / "converted") if upload.suffix.lower() == ".dwg" else upload
-    drawing = parse_dxf(working, ceiling_height_m=ceiling, overall_length_m=job.overall_length_m)
-    validate_drawing(drawing)
-    rebased = rebase_to_datum(drawing)
-    play = build_playable(rebased.plan, rebased.unit_polygons)
-    base_level = rebased.plan.levels[0]
-    level = base_level.model_copy(
-        update={"rooms": play.rooms, "walls": split_walls_at_doors(base_level.walls, base_level.openings)}
-    )
-    plan = FloorPlan(units="meters", origin_rebased=True, levels=[level])
+def _bounds(level: Level, height: float) -> Bounds:
+    xs = [p[0] for w in level.walls for p in (w.start, w.end)] + [p[0] for r in level.rooms for p in r.polygon]
+    zs = [p[1] for w in level.walls for p in (w.start, w.end)] + [p[1] for r in level.rooms for p in r.polygon]
+    return Bounds(min=Vec3(x=min(xs), y=0.0, z=min(zs)), max=Vec3(x=max(xs), y=height, z=max(zs)))
 
-    reference = (
-        load_template_manifest(store, job.tenant_id, job.tower_id, job.reference_template_id)
-        if job.reference_template_id
-        else None
-    )
-    walls = [(w.start, w.end) for w in level.walls]
-    centre = bbox_center(plan)
-    alignment = compute_alignment(walls, rebased.core_local, centre, reference)
 
-    plan_payload = plan.model_dump(mode="json")
-    validate_against_contract("floorplan", plan_payload)
-    source_sha = sha256_file(upload)
-    spec = build_drawing_spec(
-        drawing,
-        rebased,
-        filename=job.upload_filename,
-        sha256=source_sha,
-        file_format="DXF",
-        converted_from=job.upload_filename if working != upload else None,
-    )
-    twin_payload = {**plan_payload, "drawing_spec": spec.as_dict()}
-    validate_against_contract("floorplan", twin_payload)
-    atomic_write_text(job_dir / FLOORPLAN_FILENAME, json.dumps(twin_payload, indent=2))
-    atomic_write_text(job_dir / DRAWING_SPEC_FILENAME, render_markdown(spec, spec_twin_sha256(spec)))
-
-    style_store = TowerStyleStore(store)
-    canon = style_store.load(job.tenant_id, job.tower_id)
-    patch = await _design(job, settings, job_dir, source_sha, canon, llm)
-    style_store.adopt_if_absent(job.tenant_id, job.tower_id, job.template_id, patch)
-
-    bake_input = sha256_json(
-        {"floorplan": sha256_json(plan_payload), "patch": render_patch_payload(patch), "ceiling_height_m": ceiling}
-    )
-    showcase = build_showcase(job, spec, patch, job_dir)
-    manifest = TemplateManifest(
-        template_id=job.template_id,
-        datum_source=rebased.datum_source,
-        source_origin_xy=rebased.datum_xy,
-        bbox_center_xy=centre,
-        core_centroid_xy=rebased.core_local,
+def _template_level(level: Level, storey: SpecStorey, spec: DrawingSpec, showcase: ShowcaseResult) -> TemplateLevel:
+    walls = split_walls_at_doors(level.walls, level.openings)
+    play = build_playable(level, spec)
+    return TemplateLevel(
+        storey_id=storey.id,
+        name=storey.name,
+        floor_number=storey.floor_number or 1,
+        elevation_m=storey.elevation_m,
+        height_m=storey.height_m,
+        glb_node=showcase.scene.storey_nodes[storey.id],
         spawn=Spawn(
             position=Vec3(x=play.spawn_position[0], y=0.0, z=play.spawn_position[2]), yaw_degrees=play.spawn_yaw_deg
         ),
-        bounds=_manifest_bounds(plan, ceiling),
-        rooms=play.rooms,
-        walls=level.walls,
-        wall_colliders=[WallCollider(start=w.start, end=w.end) for w in level.walls],
+        bounds=_bounds(level, storey.height_m),
+        rooms=level.rooms,
+        walls=walls,
+        wall_colliders=[WallCollider(start=w.start, end=w.end) for w in walls],
         openings=level.openings,
         unit_shells=play.unit_shells,
         tour=play.tour,
-        scale=drawing.scale,
-        alignment=alignment,
-        design_vibe=job.design_vibe,
-        bake=BakeState(status=showcase.bake_status, input_sha256=bake_input, ceiling_height_m=ceiling),
+    )
+
+
+def _derived_building(spec: DrawingSpec) -> DerivedBuilding:
+    return DerivedBuilding(
+        name=None if spec.spatial.derived else spec.spatial.building.name,
+        source_format=spec.source.format,
+        schema_version=spec.source.schema_version,
+        storeys=[
+            DerivedStorey(
+                floor_number=s.floor_number or 1, label=s.name, elevation_m=s.elevation_m, height_m=s.height_m
+            )
+            for s in spec.walkable_storeys()
+        ],
+    )
+
+
+async def run_building_ingest(
+    job: BuildingIngestJob, settings: Settings, *, llm: LlmRuntimeProvider | None = None
+) -> TemplateCompletion:
+    """One source file -> spec, AI design, GLB and walkable page; building, storeys and units come from the file."""
+    store = LocalArtifactStore(settings.local_storage_root)
+    upload = store.read_upload(job.tenant_id, job.tower_id, job.upload_filename)
+    job_dir = store.workspace_dir(job.tenant_id, job.job_id)
+    artifacts = extract_drawing_spec(upload, job_dir)
+    spec = artifacts.spec
+    patch = await _design(job, settings, artifacts, job_dir, llm)
+    showcase = build_showcase(spec, patch, job_dir)
+    levels_by_id = {level.id: level for level in artifacts.rebased.plan.levels}
+    levels = [_template_level(levels_by_id[s.id], s, spec, showcase) for s in spec.walkable_storeys()]
+    bake_input = sha256_json(
+        {"floorplan": sha256_json(artifacts.rebased.plan.model_dump(mode="json")), "patch": render_patch_payload(patch)}
+    )
+    manifest = TemplateManifest(
+        template_id=job.template_id,
+        source_format=spec.source.format,
+        schema_version=spec.source.schema_version,
+        building_name=spec.spatial.building.name,
+        datum_source=artifacts.rebased.datum_source,
+        source_origin_xy=artifacts.rebased.datum_xy,
+        datum_elevation_m=artifacts.rebased.datum_elevation_m,
+        core_centroid_xy=artifacts.rebased.core_local,
+        scale=artifacts.parsed.scale,
+        levels=levels,
+        bake=BakeState(status=showcase.bake_status, input_sha256=bake_input),
         lighting=showcase.lighting,
         assets=showcase.assets,
     )
@@ -202,29 +173,24 @@ async def run_floor_ingest(
     store.write_bundle_file(
         job.tenant_id, job.tower_id, version, MANIFEST_FILENAME, manifest.model_dump_json(indent=2).encode()
     )
-    store.write_bundle_file(
-        job.tenant_id, job.tower_id, version, FLOORPLAN_FILENAME, (job_dir / FLOORPLAN_FILENAME).read_bytes()
-    )
-    for name in (HITL_PATCH_FILENAME, LINEAGE_FILENAME, SCENE_PLAN_FILENAME, DRAWING_SPEC_FILENAME):
-        if (job_dir / name).is_file():
-            store.copy_into_bundle(job.tenant_id, job.tower_id, version, job_dir / name)
-    for generated in showcase.files:
-        store.copy_into_bundle(job.tenant_id, job.tower_id, version, generated)
-    relative = f"tenants/{job.tenant_id}/projects/{job.tower_id}/bundles/{version}/{MANIFEST_FILENAME}"
+    for path in [*(job_dir / name for name in BUNDLE_FILES), *showcase.files]:
+        store.copy_into_bundle(job.tenant_id, job.tower_id, version, path)
     return TemplateCompletion(
         status="READY",
-        manifest_path=relative,
-        alignment=alignment,
-        scale=drawing.scale,
+        manifest_path=f"tenants/{job.tenant_id}/projects/{job.tower_id}/bundles/{version}/{MANIFEST_FILENAME}",
+        scale=artifacts.parsed.scale,
         unit_shells=[
-            {
-                "local_id": u.local_id,
-                "name": u.name,
-                "centroid": list(u.centroid),
-                "area_sqm": u.area_sqm,
-            }
-            for u in play.unit_shells
+            UnitShellSummary(
+                local_id=shell.local_id,
+                name=shell.name,
+                centroid=shell.centroid,
+                area_sqm=shell.area_sqm,
+                floor_number=level.floor_number,
+            )
+            for level in levels
+            for shell in level.unit_shells
         ],
         bake_input_sha256=bake_input,
         bake_status=showcase.bake_status,
+        building=_derived_building(spec),
     )

@@ -12,9 +12,8 @@ def store(tmp_path: Path) -> LocalArtifactStore:
     return LocalArtifactStore(tmp_path / "storage")
 
 
-def test_layout_and_deterministic_paths(store: LocalArtifactStore) -> None:
-    store.ensure_layout()
-    assert {p.name for p in store.root.iterdir()} == {"uploads", "bundles", "workspaces", "mlflow", "tenants", "memory"}
+def test_deterministic_paths(store: LocalArtifactStore) -> None:
+    store.root.mkdir(parents=True)
     root = store.root.resolve()
     assert store.upload_dir("t1", "p1") == root / "tenants/t1/projects/p1/uploads"
     assert store.bundle_dir("t1", "p1", "v2") == root / "tenants/t1/projects/p1/bundles/v2"
@@ -42,10 +41,10 @@ def test_reads_uploads_and_ignores_temp_files(store: LocalArtifactStore) -> None
     (directory / "plan.dxf").write_text("0\nSECTION")
     (directory / ".plan.dxf.tmp").write_text("partial")
     assert store.read_upload("t1", "p1", "plan.dxf").read_text() == "0\nSECTION"
-    assert [p.name for p in store.list_uploads("t1", "p1")] == ["plan.dxf"]
+    with pytest.raises(StoragePathError):
+        store.read_upload("t1", "p1", ".plan.dxf.tmp")
     with pytest.raises(StoragePathError):
         store.read_upload("t1", "p1", "missing.dxf")
-    assert store.list_uploads("t1", "other") == []
 
 
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
@@ -79,6 +78,3 @@ def test_publish_design_outputs_copies_patch_and_lineage(store: LocalArtifactSto
     published = store.publish_design_outputs("t1", "p1", "v3", job)
     assert sorted(p.name for p in published) == ["hitl_override_patch.json", "lineage.json"]
     assert not (store.bundle_dir("t1", "p1", "v3") / "floorplan.json").exists()
-    store.workspace_dir("t1", "j1").mkdir(parents=True)
-    store.remove_workspace("t1", "j1")
-    assert not store.workspace_dir("t1", "j1").exists()

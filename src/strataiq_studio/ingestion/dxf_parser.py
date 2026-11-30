@@ -1,43 +1,38 @@
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
 
 import ezdxf
 from shapely.geometry import Point, Polygon
 
-from strataiq_studio.errors import DrawingParseError, UnsupportedSourceFormatError
+from strataiq_studio.constants import DEFAULT_CEILING_HEIGHT_M, DEFAULT_STOREY_HEIGHT_M, DRAWING_STOREY_ID
+from strataiq_studio.errors import DrawingParseError
 from strataiq_studio.ingestion import cad_primitives as cad
 from strataiq_studio.ingestion import layout, walls
 from strataiq_studio.ingestion.cad_primitives import Point2
-from strataiq_studio.ingestion.scale import detect_scale, structure_extent
+from strataiq_studio.ingestion.datum import is_core_name
+from strataiq_studio.ingestion.parsed import ParsedDrawing, SpatialInfo, SpatialNode, StoreyInfo, UnitPolygon
+from strataiq_studio.ingestion.scale import UNIT_NAMES, detect_scale, structure_extent
 from strataiq_studio.models import FloorPlan, Level, Opening, OpeningKind, Room, Wall
-from strataiq_studio.tower.models import ScaleInfo
 
 DOOR_RADIUS_M = (0.5, 1.5)
 UNIT_NAME_KEYS = ("flat", "apt", "unit", "penthouse", "suite")
 FALLBACK_THICKNESS_NOTE = "no double-line walls were found; single lines were taken as walls of an assumed thickness"
+DRAWING_STOREY_NAME = "Level 1"
+DERIVED_HIERARCHY_NOTE = (
+    "2D drawing: the ISO 16739-1 hierarchy is derived (one IfcBuildingStorey named after the drawing); "
+    f"a 2D plan carries no heights, so the storey is {DEFAULT_STOREY_HEIGHT_M:g} m and walls use the design height"
+)
 
 
-@dataclass(frozen=True)
-class UnitPolygon:
-    name: str
-    polygon: list[Point2]
-
-
-@dataclass
-class ParsedDrawing:
-    plan: FloorPlan
-    unit_polygons: list[UnitPolygon]
-    scale: ScaleInfo
-    extent_m: float
-    notes: list[str] = field(default_factory=list)
-    wall_meta: list[dict[str, Any]] = field(default_factory=list)
-    opening_meta: list[dict[str, Any]] = field(default_factory=list)
-    room_meta: list[dict[str, Any]] = field(default_factory=list)
-    annotations: list[tuple[Point2, str, str]] = field(default_factory=list)
-    layers: list[dict[str, Any]] = field(default_factory=list)
-    header_units: int = 0
-    warnings: list[str] = field(default_factory=list)
+def drawing_hierarchy(stem: str) -> SpatialInfo:
+    """A single-storey ISO 16739-1 hierarchy for a 2D drawing; nothing here is read from IFC entities."""
+    return SpatialInfo(
+        project=SpatialNode(stem, None),
+        site=SpatialNode(stem, None),
+        building=SpatialNode(stem, None),
+        storeys=[StoreyInfo(DRAWING_STOREY_ID, DRAWING_STOREY_NAME, 0.0, DEFAULT_STOREY_HEIGHT_M, None, True)],
+        derived=True,
+    )
 
 
 def _scaled_segments(prims: cad.Primitives, factor: float) -> list[cad.Seg]:
@@ -75,8 +70,6 @@ def _extract_walls(
 
 
 def _is_core_group(rooms: list[Room], group: list[int]) -> bool:
-    from strataiq_studio.tower.geometry import is_core_name  # noqa: PLC0415
-
     return all(is_core_name(rooms[i].name) for i in group)
 
 
@@ -96,10 +89,10 @@ def _warnings(prims: cad.Primitives) -> list[str]:
     return [f"{prims.skipped_hidden} entities on hidden or frozen layers were ignored"]
 
 
-def parse_dxf(path: Path, *, ceiling_height_m: float = 2.7, overall_length_m: float | None = None) -> ParsedDrawing:
+def parse_dxf(path: Path, *, ceiling_height_m: float = DEFAULT_CEILING_HEIGHT_M) -> ParsedDrawing:
     """Read a 2D DXF into a metres FloorPlan (not yet rebased) using geometry only; layer names are never consulted."""
-    if path.suffix.lower() == ".dwg":
-        raise UnsupportedSourceFormatError("DWG must be converted to DXF first; see convert_dwg_to_dxf")
+    if path.suffix.lower() != ".dxf":
+        raise DrawingParseError(f"parse_dxf reads .dxf only (got {path.name}); convert .dwg with convert_dwg_to_dxf")
     try:
         document = ezdxf.readfile(str(path))
     except (OSError, ezdxf.DXFError) as error:
@@ -108,7 +101,7 @@ def parse_dxf(path: Path, *, ceiling_height_m: float = 2.7, overall_length_m: fl
     if not prims.segments:
         raise DrawingParseError("the drawing contains no line, polyline, arc or hatch geometry in model space")
     header_units = int(document.header.get("$INSUNITS", 0))
-    scale, notes = detect_scale(header_units, prims, overall_length_m)
+    scale, notes = detect_scale(header_units, prims)
     factor = scale.factor_to_m
     segments = _scaled_segments(prims, factor)
     labels = [
@@ -132,7 +125,7 @@ def parse_dxf(path: Path, *, ceiling_height_m: float = 2.7, overall_length_m: fl
     ]
     dwellings = [g for g in layout.group_units(room_shapes, openings, all_pieces) if not _is_core_group(rooms, g)]
     units = [
-        UnitPolygon(_unit_name(poly := layout.unit_outline(room_shapes, group), labels, i), poly)
+        UnitPolygon(_unit_name(poly := layout.unit_outline(room_shapes, group), labels, i), poly, DRAWING_STOREY_ID)
         for i, group in enumerate(dwellings, start=1)
     ]
     counters = {OpeningKind.DOOR: 0, OpeningKind.WINDOW: 0}
@@ -153,7 +146,7 @@ def parse_dxf(path: Path, *, ceiling_height_m: float = 2.7, overall_length_m: fl
         origin_rebased=False,
         levels=[
             Level(
-                id="L0",
+                id=DRAWING_STOREY_ID,
                 elevation=0.0,
                 walls=[
                     Wall(start=p.start, end=p.end, thickness=round(p.thickness, 3), height=ceiling_height_m)
@@ -165,11 +158,20 @@ def parse_dxf(path: Path, *, ceiling_height_m: float = 2.7, overall_length_m: fl
         ],
     )
     return ParsedDrawing(
-        plan=plan, unit_polygons=units, scale=scale, extent_m=structure_extent(prims) * factor, notes=notes,
+        plan=plan,
+        unit_polygons=units,
+        scale=scale,
+        extent_m=structure_extent(prims) * factor,
+        source_format="DXF",
+        spatial=drawing_hierarchy(path.stem),
+        length_unit=UNIT_NAMES.get(factor, f"{factor:g} m per drawing unit"),
+        notes=[*notes, DERIVED_HIERARCHY_NOTE],
         wall_meta=[{"source": p.source, "layer": p.layer} for p in built],
         opening_meta=[{"block": o.source, "layer": "-", "width_source": "MEASURED"} for o in openings],
         room_meta=[{"layer": "text-label" if name else "unnamed"} for name in names],
         annotations=[(label.position, label.text, label.layer) for label in labels],
-        layers=[{**row, "kind": "geometry"} for row in cad.layer_inventory(document, prims)], header_units=header_units,
+        layers=[{**row, "kind": "geometry"} for row in cad.layer_inventory(document, prims)],
+        header_units=header_units,
         warnings=_warnings(prims),
-    )  # fmt: skip
+        originating_application=str(document.header.get("$ACADVER", "")) or None,
+    )

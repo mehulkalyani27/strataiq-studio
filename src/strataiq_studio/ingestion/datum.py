@@ -1,9 +1,9 @@
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from shapely.geometry import Polygon
 
-from strataiq_studio.ingestion.dxf_parser import ParsedDrawing, UnitPolygon
+from strataiq_studio.ingestion.parsed import ElementInfo, ParsedDrawing, SlabInfo, UnitPolygon
 from strataiq_studio.models import FloorPlan, Level, Opening, OpeningKind, Room, Wall
 
 Point2 = tuple[float, float]
@@ -16,9 +16,8 @@ def is_core_name(name: str) -> bool:
 
 
 def _all_points(plan: FloorPlan) -> list[Point2]:
-    level = plan.levels[0]
-    points = [p for wall in level.walls for p in (wall.start, wall.end)]
-    points += [p for room in level.rooms for p in room.polygon]
+    points = [p for level in plan.levels for wall in level.walls for p in (wall.start, wall.end)]
+    points += [p for level in plan.levels for room in level.rooms for p in room.polygon]
     return points
 
 
@@ -29,7 +28,7 @@ def bbox_center(plan: FloorPlan) -> Point2:
 
 
 def core_centroid(plan: FloorPlan) -> Point2 | None:
-    cores = [Polygon(room.polygon) for room in plan.levels[0].rooms if is_core_name(room.name)]
+    cores = [Polygon(room.polygon) for level in plan.levels for room in level.rooms if is_core_name(room.name)]
     total = sum(core.area for core in cores)
     if not cores or total <= 0:
         return None
@@ -80,36 +79,55 @@ def _shift(point: Point2, datum: Point2) -> Point2:
     return (point[0] - datum[0], point[1] - datum[1])
 
 
+def _shift_all(points: list[Point2], datum: Point2) -> list[Point2]:
+    return [_shift(p, datum) for p in points]
+
+
 @dataclass
 class RebasedDrawing:
+    """The drawing in its local frame: plan coordinates relative to `datum_xy`, elevations to `datum_elevation_m`."""
+
     plan: FloorPlan
     unit_polygons: list[UnitPolygon]
+    slabs: list[SlabInfo]
+    elements: list[ElementInfo]
     datum_xy: Point2
+    datum_elevation_m: float
     datum_source: str
     core_local: Point2 | None
 
 
-def rebase_to_datum(drawing: ParsedDrawing) -> RebasedDrawing:
-    """Move the drawing into a local frame whose origin is the structural core (or the bbox centre)."""
-    core = core_centroid(drawing.plan)
-    datum = core if core is not None else bbox_center(drawing.plan)
-    level = drawing.plan.levels[0]
-    local_level = Level(
+def _local_level(level: Level, datum: Point2, datum_elevation: float) -> Level:
+    return Level(
         id=level.id,
-        elevation=0.0,
+        elevation=round(level.elevation - datum_elevation, 6),
         walls=[
             Wall(start=_shift(w.start, datum), end=_shift(w.end, datum), thickness=w.thickness, height=w.height)
             for w in level.walls
         ],
-        rooms=[Room(id=r.id, name=r.name, polygon=[_shift(p, datum) for p in r.polygon]) for r in level.rooms],
+        rooms=[Room(id=r.id, name=r.name, polygon=_shift_all(r.polygon, datum)) for r in level.rooms],
         openings=[
             Opening(id=o.id, kind=o.kind, position=_shift(o.position, datum), width=o.width) for o in level.openings
         ],
     )
+
+
+def rebase_to_datum(drawing: ParsedDrawing) -> RebasedDrawing:
+    """Normalise to a local datum (0, 0, 0): the core (or bbox centre) in plan, the lowest floor in height."""
+    core = core_centroid(drawing.plan)
+    datum = core if core is not None else bbox_center(drawing.plan)
+    datum_elevation = min(level.elevation for level in drawing.plan.levels)
     return RebasedDrawing(
-        plan=FloorPlan(units="meters", origin_rebased=True, levels=[local_level]),
-        unit_polygons=[UnitPolygon(u.name, [_shift(p, datum) for p in u.polygon]) for u in drawing.unit_polygons],
+        plan=FloorPlan(
+            units="meters",
+            origin_rebased=True,
+            levels=[_local_level(level, datum, datum_elevation) for level in drawing.plan.levels],
+        ),
+        unit_polygons=[replace(u, polygon=_shift_all(u.polygon, datum)) for u in drawing.unit_polygons],
+        slabs=[replace(s, polygon=_shift_all(s.polygon, datum)) for s in drawing.slabs],
+        elements=[replace(e, footprint=_shift_all(e.footprint, datum)) for e in drawing.elements],
         datum_xy=datum,
+        datum_elevation_m=datum_elevation,
         datum_source="CORE" if core is not None else "BBOX",
         core_local=(0.0, 0.0) if core is not None else None,
     )

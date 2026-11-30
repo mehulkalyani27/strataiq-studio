@@ -206,7 +206,7 @@ def _describe(pattern: _Pattern, count: int) -> tuple[str, str | None, dict[str,
 
 
 def _common_tags(episodes: list[EpisodeRecord]) -> list[str]:
-    tag_sets = [set(signature_tags(e.architectural_signature, e.tower_id)) for e in episodes]
+    tag_sets = [set(signature_tags(e.architectural_signature)) for e in episodes]
     return sorted(set.intersection(*tag_sets)) if tag_sets else []
 
 

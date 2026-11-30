@@ -1,6 +1,6 @@
 from pydantic import BaseModel, ConfigDict, Field
 
-from strataiq_studio.constants import SLAB_THICKNESS_M
+DEFAULT_UNIT_PREFIX = "A"
 
 
 class ManifestUnit(BaseModel):
@@ -17,9 +17,6 @@ class ManifestSlot(BaseModel):
     z_elevation_m: float
     floor_height_m: float
     ceiling_height_m: float
-    alignment_offset_xy: tuple[float, float]
-    alignment_source: str
-    unit_prefix: str
     units: list[ManifestUnit]
 
 
@@ -43,34 +40,17 @@ class ManifestTower(BaseModel):
 
 
 class BuildingManifest(BaseModel):
-    """What the web client loads: the whole tower as slots (stable elevations) instancing shared templates."""
+    """What the web client loads (written by the backend): the building's floors and the template they show."""
 
     model_config = ConfigDict(extra="forbid")
 
-    version: str = "1"
+    version: str = "2"
     coordinate_system: str = "Y_UP_METERS"
     generated_at_utc: str
     tower: ManifestTower
     total_height_m: float
     templates: list[ManifestTemplate]
     slots: list[ManifestSlot]
-
-
-def compute_elevations(
-    total_floors: int, default_height_m: float, overrides: dict[int, float]
-) -> list[tuple[float, float]]:
-    """(z_elevation_m, floor_height_m) for floors 1..N; every floor counts whether or not it has been uploaded."""
-    result: list[tuple[float, float]] = []
-    z = 0.0
-    for floor in range(1, total_floors + 1):
-        height = overrides.get(floor, default_height_m)
-        result.append((round(z, 6), height))
-        z += height
-    return result
-
-
-def ceiling_height(floor_height_m: float) -> float:
-    return round(floor_height_m - SLAB_THICKNESS_M, 6)
 
 
 def unit_code(prefix: str, floor_number: int, unit_index: int) -> str:

@@ -5,15 +5,14 @@ from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
 from strataiq_studio.errors import PreflightFailedError
-from strataiq_studio.ingestion.dxf_parser import UnitPolygon
-from strataiq_studio.models import FloorPlan, OpeningKind, Room
-from strataiq_studio.tower.geometry import is_core_name
+from strataiq_studio.ingestion.datum import is_core_name
+from strataiq_studio.ingestion.spec_models import DrawingSpec
+from strataiq_studio.models import Level, OpeningKind, Room
 from strataiq_studio.tower.models import TourStop, UnitShell
 
 Point2 = tuple[float, float]
 EYE_HEIGHT_M = 1.6
 MIN_LOOK_DISTANCE_M = 0.5
-MIN_ROOM_AREA_SQM = 2.0
 MIN_TOUR_ROOM_SQM = 3.0
 MAX_TOUR_STOPS = 6
 SPAWN_INSET_M = 1.2
@@ -21,8 +20,7 @@ CIRCULATION_KEYS = ("corridor", "lobby", "passage", "landing")
 
 
 @dataclass
-class PlayableGeometry:
-    rooms: list[Room]
+class PlayableLevel:
     unit_shells: list[UnitShell]
     spawn_position: tuple[float, float, float]
     spawn_yaw_deg: float
@@ -34,32 +32,19 @@ def _eligible(room: Room) -> bool:
     return not is_core_name(room.name) and not any(key in lowered for key in CIRCULATION_KEYS)
 
 
-def _unit_id(index: int) -> str:
-    return f"U{index:02d}"
-
-
-def _shell(local_index: int, name: str, polygon: Polygon, rooms: list[Room]) -> UnitShell:
-    centroid = polygon.centroid
-    return UnitShell(
-        local_id=_unit_id(local_index),
-        name=name,
-        polygon=[(round(x, 3), round(z, 3)) for x, z in list(polygon.exterior.coords)[:-1]],
-        centroid=(round(centroid.x, 3), round(centroid.y, 3)),
-        area_sqm=round(polygon.area, 2),
-        room_ids=[r.id for r in rooms],
-    )
-
-
-def _rooms_inside(polygon: Polygon, rooms: list[Room]) -> list[Room]:
-    return [r for r in rooms if polygon.contains(Polygon(r.polygon).representative_point())]
-
-
-def build_unit_shells(rooms: list[Room], unit_polygons: list[UnitPolygon]) -> list[UnitShell]:
-    candidates = [(unit.name, Polygon(unit.polygon)) for unit in unit_polygons]
-    candidates.sort(key=lambda item: (round(item[1].centroid.x, 1), item[1].centroid.y))
+def unit_shells(spec: DrawingSpec, storey_id: str) -> list[UnitShell]:
+    """Pick shells are the spec's units, so the GLB, the manifest and the inventory share one id per unit."""
     return [
-        _shell(index, name, polygon, _rooms_inside(polygon, rooms))
-        for index, (name, polygon) in enumerate(candidates, start=1)
+        UnitShell(
+            local_id=unit.id,
+            name=unit.name,
+            polygon=unit.polygon,
+            centroid=unit.centroid,
+            area_sqm=round(unit.area_sqm, 2),
+            room_ids=unit.room_ids,
+        )
+        for unit in spec.units_detected
+        if unit.storey_id == storey_id
     ]
 
 
@@ -67,15 +52,18 @@ def _inside_a_room(point: Point, rooms: list[Room]) -> Polygon | None:
     return next((poly for poly in (Polygon(r.polygon) for r in rooms) if poly.contains(point)), None)
 
 
-def _entry_spawn(plan: FloorPlan, rooms: list[Room]) -> tuple[Point2, Point2]:
-    shapes = [Polygon(r.polygon) for r in rooms if r.polygon]
-    outline = unary_union(shapes).convex_hull
-    doors = [o for o in plan.levels[0].openings if o.kind is OpeningKind.DOOR]
-    pool = [r for r in rooms if _eligible(r)]
-    if not pool or not doors:
-        raise PreflightFailedError(
-            "The drawing needs at least one habitable room and one door to place the entry spawn"
-        )
+def _spawn(level: Level) -> tuple[Point2, Point2]:
+    """Just inside the door nearest the outline (the entrance); a storey without doors starts in its largest room."""
+    rooms = [r for r in level.rooms if r.polygon]
+    pool = [r for r in rooms if _eligible(r)] or rooms
+    if not pool:
+        raise PreflightFailedError(f"storey {level.id} has no room to place the spawn in")
+    doors = [o for o in level.openings if o.kind is OpeningKind.DOOR]
+    if not doors:
+        largest = max((Polygon(r.polygon) for r in pool), key=lambda p: p.area)
+        spot = largest.representative_point()
+        return (spot.x, spot.y), (largest.centroid.x + 1.0, largest.centroid.y)
+    outline = unary_union([Polygon(r.polygon) for r in rooms]).convex_hull
     door = min(doors, key=lambda o: Point(o.position).distance(outline.exterior))
     nearest = min((Polygon(r.polygon) for r in pool), key=lambda p: p.distance(Point(door.position)))
     direction = (nearest.centroid.x - door.position[0], nearest.centroid.y - door.position[1])
@@ -91,7 +79,7 @@ def _entry_spawn(plan: FloorPlan, rooms: list[Room]) -> tuple[Point2, Point2]:
     return (spot.x, spot.y), (nearest.centroid.x, nearest.centroid.y)
 
 
-def _tour(rooms: list[Room], start: Point2) -> list[TourStop]:
+def _tour(rooms: list[Room], start: Point2, storey_id: str) -> list[TourStop]:
     remaining = [r for r in rooms if _eligible(r) and Polygon(r.polygon).area >= MIN_TOUR_ROOM_SQM]
     stops: list[tuple[Room, Point2]] = []
     here = start
@@ -112,7 +100,7 @@ def _tour(rooms: list[Room], start: Point2) -> list[TourStop]:
             target = (position[0] + 1.0, position[1])
         result.append(
             TourStop(
-                id=f"stop_{index + 1:02d}",
+                id=f"{storey_id}_stop_{index + 1:02d}",
                 label=room.name,
                 position_xyz=(round(position[0], 3), EYE_HEIGHT_M, round(position[1], 3)),
                 look_at_xyz=(round(target[0], 3), EYE_HEIGHT_M, round(target[1], 3)),
@@ -121,11 +109,13 @@ def _tour(rooms: list[Room], start: Point2) -> list[TourStop]:
     return result
 
 
-def build_playable(plan: FloorPlan, unit_polygons: list[UnitPolygon]) -> PlayableGeometry:
-    """Rooms, unit shells, spawn and tour taken from the drawing; incomplete drawings are rejected earlier."""
-    rooms = list(plan.levels[0].rooms)
-    shells = build_unit_shells(rooms, unit_polygons)
-    spawn, look = _entry_spawn(plan, rooms)
-    tour = _tour(rooms, spawn)
+def build_playable(level: Level, spec: DrawingSpec) -> PlayableLevel:
+    """Unit shells, spawn and tour of one storey, taken from its geometry; incomplete sources are rejected earlier."""
+    spawn, look = _spawn(level)
     yaw = math.degrees(math.atan2(look[0] - spawn[0], -(look[1] - spawn[1])))
-    return PlayableGeometry(rooms, shells, (round(spawn[0], 3), EYE_HEIGHT_M, round(spawn[1], 3)), round(yaw, 1), tour)
+    return PlayableLevel(
+        unit_shells=unit_shells(spec, level.id),
+        spawn_position=(round(spawn[0], 3), EYE_HEIGHT_M, round(spawn[1], 3)),
+        spawn_yaw_deg=round(yaw, 1),
+        tour=_tour(list(level.rooms), spawn, level.id),
+    )

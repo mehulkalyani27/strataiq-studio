@@ -10,27 +10,17 @@ from uuid import uuid4
 from strataiq_studio.agents.models import DesignJobContext
 from strataiq_studio.config import Settings
 from strataiq_studio.errors import PipelineError
-from strataiq_studio.ingestion.dwg_dxf_to_markdown import convert_drawing_to_spec
+from strataiq_studio.ingestion.extract import extract_drawing_spec
 from strataiq_studio.lineage.tracker import sha256_file
 from strataiq_studio.logging_setup import configure_logging
 from strataiq_studio.memory.feedback import HitlFeedbackMessage, process_feedback
 from strataiq_studio.storage.local_store import LocalArtifactStore
-from strataiq_studio.tower.ingest import run_floor_ingest
-from strataiq_studio.tower.models import FloorIngestJob, FloorScope
+from strataiq_studio.tower.ingest import run_building_ingest, template_version
+from strataiq_studio.tower.models import BuildingIngestJob
+from strataiq_studio.webview.exporter import WALKABLE_HTML_FILENAME
 from strataiq_studio.worker import consume_jobs, run_design_step
 
 DEFAULT_TENANT_ID = "00000000-0000-0000-0000-000000000001"
-
-
-def _floor_range(value: str) -> tuple[int, int]:
-    first, _, last = value.partition("-")
-    try:
-        start, end = int(first), int(last or first)
-    except ValueError as error:
-        raise argparse.ArgumentTypeError(f"'{value}' is not a floor number or a range like 2-8") from error
-    if start < 1 or end < start:
-        raise argparse.ArgumentTypeError("floors start at 1 and a range must not run backwards")
-    return start, end
 
 
 def _build_showcase(args: argparse.Namespace) -> int:
@@ -44,31 +34,33 @@ def _build_showcase(args: argparse.Namespace) -> int:
                 "mlflow_artifact_root": str(tracking / "artifacts"),
             }
         )
-    drawing: Path = args.drawing_path
-    if not drawing.is_file():
-        sys.stderr.write(f"Drawing not found: {drawing}\n")
+    source: Path = args.source_path
+    if not source.is_file():
+        sys.stderr.write(f"Source file not found: {source}\n")
         return 1
     store = LocalArtifactStore(settings.local_storage_root)
-    tower_id = args.tower_id or str(uuid4())
-    template_id = str(uuid4())
+    tower_id, template_id = str(uuid4()), str(uuid4())
     uploads = store.upload_dir(args.tenant_id, tower_id)
     uploads.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(drawing, uploads / drawing.name)
-    first, last = args.floors
+    shutil.copyfile(source, uploads / source.name)
+    job = BuildingIngestJob(
+        job_id=f"local-{template_id[:8]}",
+        tenant_id=args.tenant_id,
+        tower_id=tower_id,
+        template_id=template_id,
+        upload_filename=source.name,
+    )
     try:
-        scope = FloorScope.SINGLE_FLOOR if first == last else FloorScope.TYPICAL_FLOOR_RANGE
-        job = FloorIngestJob(
-            job_id=f"local-{template_id[:8]}", tenant_id=args.tenant_id, tower_id=tower_id, template_id=template_id,
-            upload_filename=drawing.name, scope=scope, floor_start=first, floor_end=last, label=args.label,
-            design_vibe=args.vibe, default_floor_height_m=args.floor_height, unit_prefix=args.unit_prefix,
-        )  # fmt: skip
-        asyncio.run(run_floor_ingest(job, settings))
-    except (PipelineError, ValueError) as error:
+        completion = asyncio.run(run_building_ingest(job, settings))
+    except PipelineError as error:
         sys.stderr.write(f"Pipeline failed: {error}\n")
         return 1
-    bundle = store.bundle_dir(args.tenant_id, tower_id, f"tpl_{template_id}")
-    page = bundle / "walkable_showcase.html"
-    sys.stdout.write(f"READY\n  walkable page: {page}\n  open it:       open {page}\n  bundle:        {bundle}\n")
+    bundle = store.bundle_dir(args.tenant_id, tower_id, template_version(template_id))
+    page = bundle / WALKABLE_HTML_FILENAME
+    floors = len(completion.building.storeys) if completion.building else 0
+    sys.stdout.write(
+        f"READY ({floors} floor(s))\n  walkable page: {page}\n  open it:       open {page}\n  bundle:        {bundle}\n"
+    )
     return 0
 
 
@@ -76,20 +68,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="strataiq-studio")
     subcommands = parser.add_subparsers(dest="command")
     subcommands.add_parser("worker", help="Run the Redis queue worker")
-    to_spec = subcommands.add_parser("drawing-to-spec", help="Stage 1: .dwg/.dxf -> drawing_spec.md + floorplan.json")
-    to_spec.add_argument("drawing_path", type=Path)
+    to_spec = subcommands.add_parser(
+        "drawing-to-spec", help="Stage 1: .ifc/.dwg/.dxf -> drawing_spec.md + floorplan.json"
+    )
+    to_spec.add_argument("source_path", type=Path)
     to_spec.add_argument("--workspace", type=Path, default=None, help="Defaults to a folder under LOCAL_STORAGE_ROOT")
     build = subcommands.add_parser(
-        "build-showcase", help="Run the whole pipeline on one drawing; needs no database, Redis or containers"
+        "build-showcase",
+        help="Run the whole pipeline once on one .ifc/.dwg/.dxf; needs no database, Redis or containers",
     )
-    build.add_argument("drawing_path", type=Path)
-    build.add_argument("--floors", type=_floor_range, default=(1, 1), help="A floor (3) or a typical range (2-8)")
-    build.add_argument("--label", default=None)
-    build.add_argument("--vibe", default=None, help="Design vibe passed to the AI personas")
+    build.add_argument("source_path", type=Path)
     build.add_argument("--tenant-id", default=DEFAULT_TENANT_ID)
-    build.add_argument("--tower-id", default=None, help="Defaults to a new id")
-    build.add_argument("--unit-prefix", default="A")
-    build.add_argument("--floor-height", type=float, default=3.0)
     build.add_argument(
         "--local-tracking",
         action="store_true",
@@ -115,14 +104,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0911
     configure_logging()
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "drawing-to-spec":
         settings = Settings()
-        workspace = args.workspace or settings.local_storage_root / "workspaces" / "local" / args.drawing_path.stem
-        artifacts = convert_drawing_to_spec(args.drawing_path, workspace)
+        workspace = args.workspace or settings.local_storage_root / "workspaces" / "local" / args.source_path.stem
+        try:
+            artifacts = extract_drawing_spec(args.source_path, workspace)
+        except PipelineError as error:
+            sys.stderr.write(f"Stage 1 failed: {error}\n")
+            return 1
         sys.stdout.write(f"{artifacts.markdown_path}\n{artifacts.floorplan_path}\n")
         return 0
     if args.command == "build-showcase":
