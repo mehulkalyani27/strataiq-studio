@@ -1,16 +1,13 @@
-from pathlib import Path
 from typing import Any
 
 import pytest
 
 from strataiq_studio import cli
 from strataiq_studio.contracts import load_schema
-from strataiq_studio.errors import UnsupportedSourceFormatError
-from strataiq_studio.ingestion.source_format import SourceFormat, detect_source_format
-from strataiq_studio.models import BundleManifest, PipelineStage
+from strataiq_studio.models import PipelineStage
 
 
-@pytest.mark.parametrize("schema_name", ["floorplan", "manifest"])
+@pytest.mark.parametrize("schema_name", ["floorplan", "template_manifest", "building_manifest", "hitl_override_patch"])
 def test_schemas_load(schema_name: str) -> None:
     assert load_schema(schema_name)["type"] == "object"
 
@@ -25,16 +22,6 @@ def test_pipeline_stages() -> None:
         "READY",
         "FAILED",
     ]
-
-
-def test_manifest_model_matches_schema_keys() -> None:
-    assert set(BundleManifest.model_fields) == set(load_schema("manifest")["required"])
-
-
-def test_source_format_detection() -> None:
-    assert detect_source_format(Path("plan.DXF")) is SourceFormat.DXF
-    with pytest.raises(UnsupportedSourceFormatError):
-        detect_source_format(Path("plan.pdf"))
 
 
 def test_cli_without_command_prints_help() -> None:

@@ -1,5 +1,4 @@
 import re
-import shutil
 from pathlib import Path
 from typing import Final
 
@@ -8,7 +7,6 @@ from strataiq_studio.storage.atomic import atomic_write_bytes
 
 ID_PATTERN: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 SEGMENT_PATTERN: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-LAYOUT_DIRS: Final[tuple[str, ...]] = ("uploads", "bundles", "workspaces", "mlflow", "tenants", "memory")
 
 PATCH_JSON: Final = "hitl_override_patch.json"
 LINEAGE_JSON: Final = "lineage.json"
@@ -31,10 +29,6 @@ class LocalArtifactStore:
     def root(self) -> Path:
         return self._root
 
-    def ensure_layout(self) -> None:
-        for name in LAYOUT_DIRS:
-            (self._root / name).mkdir(parents=True, exist_ok=True)
-
     def _confined(self, path: Path) -> Path:
         resolved = path.resolve()
         if not resolved.is_relative_to(self._root.resolve()):
@@ -49,9 +43,6 @@ class LocalArtifactStore:
             / "projects"
             / _check(project_id, ID_PATTERN, "project id")
         )
-
-    def project_dir(self, tenant_id: str, project_id: str) -> Path:
-        return self._confined(self._project_dir(tenant_id, project_id))
 
     def upload_dir(self, tenant_id: str, project_id: str) -> Path:
         return self._confined(self._project_dir(tenant_id, project_id) / "uploads")
@@ -79,14 +70,6 @@ class LocalArtifactStore:
             raise StoragePathError(f"upload not found: {filename}")
         return path
 
-    def list_uploads(self, tenant_id: str, project_id: str) -> list[Path]:
-        directory = self.upload_dir(tenant_id, project_id)
-        return (
-            sorted(p for p in directory.iterdir() if p.is_file() and not p.name.startswith("."))
-            if directory.is_dir()
-            else []
-        )
-
     def write_bundle_file(self, tenant_id: str, project_id: str, version: str, filename: str, data: bytes) -> Path:
         directory = self.bundle_dir(tenant_id, project_id, version)
         directory.mkdir(parents=True, exist_ok=True)
@@ -104,6 +87,3 @@ class LocalArtifactStore:
             for name in DESIGN_OUTPUT_FILES
             if (job_dir / name).is_file()
         ]
-
-    def remove_workspace(self, tenant_id: str, job_id: str) -> None:
-        shutil.rmtree(self.workspace_dir(tenant_id, job_id), ignore_errors=True)

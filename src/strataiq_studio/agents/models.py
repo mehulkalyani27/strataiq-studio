@@ -17,8 +17,6 @@ class DesignJobContext(BaseModel):
     brief: str
     source_drawing_sha256: str = ""
     policy_snapshot: dict[str, Any] = Field(default_factory=dict)
-    tower_id: str | None = None
-    tower_style: dict[str, Any] | None = None
 
 
 class AgentStepRecord(BaseModel):

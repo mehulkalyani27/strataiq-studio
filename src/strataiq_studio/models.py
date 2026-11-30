@@ -25,10 +25,6 @@ class AgentProvider(StrEnum):
     LOCAL_VLLM = "LOCAL_VLLM"
 
 
-class CoordinateSystem(StrEnum):
-    Y_UP_METERS = "Y_UP_METERS"
-
-
 class Vec3(BaseModel):
     x: float
     y: float
@@ -54,30 +50,6 @@ class Room(BaseModel):
 class WallCollider(BaseModel):
     start: tuple[float, float]
     end: tuple[float, float]
-
-
-class PickShell(BaseModel):
-    id: str
-    unit_id: str | None = None
-    mesh_name: str
-
-
-class BundleAssets(BaseModel):
-    lod0_glb: str
-    lod1_glb: str
-    lightmap_ktx2: str
-    lightmap_png: str
-
-
-class BundleManifest(BaseModel):
-    version: str
-    coordinate_system: CoordinateSystem
-    spawn: Spawn
-    bounds: Bounds
-    rooms: list[Room]
-    wall_colliders: list[WallCollider]
-    pick_shells: list[PickShell]
-    assets: BundleAssets
 
 
 class Wall(BaseModel):

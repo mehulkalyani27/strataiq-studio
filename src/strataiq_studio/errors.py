@@ -2,10 +2,6 @@ class PipelineError(Exception):
     code = "PIPELINE_ERROR"
 
 
-class UnsupportedSourceFormatError(PipelineError):
-    code = "UNSUPPORTED_SOURCE_FORMAT"
-
-
 class PreflightFailedError(PipelineError):
     code = "PREFLIGHT_FAILED"
 
@@ -41,6 +37,15 @@ class PipelineExecutionError(PipelineError):
         self.stage = stage
         self.exit_code = exit_code
         self.stderr = stderr
+
+
+class SourceValidationError(PipelineExecutionError):
+    """The upload is not an approved standard file (ISO 16739-1 IFC, DWG, DXF) or its header is malformed."""
+
+    code = "SOURCE_VALIDATION_FAILED"
+
+    def __init__(self, message: str) -> None:
+        super().__init__("source-validation", message)
 
 
 class SandboxViolationError(PipelineError):

@@ -47,7 +47,6 @@ class EpisodeRecord(BaseModel):
     critic_score: float | None = None
     guardrail_rejections: list[dict[str, Any]] = Field(default_factory=list)
     human_feedback: HumanFeedback | None = None
-    tower_id: str | None = None
     lineage_id: str | None = None
     mlflow_run_id: str | None = None
     recalled_episode_ids: list[str] = Field(default_factory=list)

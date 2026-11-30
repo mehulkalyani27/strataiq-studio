@@ -239,13 +239,16 @@ def apply_rig(rig: RigInputs, mood: AmbientMood) -> tuple[Sun, Sky, float]:
 
 
 def interior_lights(spec: DrawingSpec, rig: RigInputs, wall_height_m: float) -> list[InteriorLight]:
+    """Lights for the entry storey's largest rooms, relative to that storey's floor; viewers move them per floor."""
     color = kelvin_to_hex(rig.room_light_kelvin)
-    rooms = sorted(spec.rooms, key=lambda room: (-room.area_sqm, room.id))[:MAX_INTERIOR_LIGHTS]
+    entry = spec.walkable_storeys()[0].id
+    candidates = [room for room in spec.rooms if room.storey_id == entry]
+    rooms = sorted(candidates, key=lambda room: (-room.area_sqm, room.id))[:MAX_INTERIOR_LIGHTS]
     return [
         InteriorLight(
             position=(
                 round(room.centroid[0], 3),
-                round(wall_height_m - ROOM_LIGHT_HEIGHT_BELOW_CEILING_M, 3),
+                round((room.height_m or wall_height_m) - ROOM_LIGHT_HEIGHT_BELOW_CEILING_M, 3),
                 round(room.centroid[1], 3),
             ),
             color=color,

@@ -1,6 +1,6 @@
 # strataiq-studio
 
-Python 3.12 worker: DXF/DWG ingestion, Code Mode multi-persona design, real-time-lit walkable WebView export.
+Python 3.12 worker: one ISO 16739-1 IFC model or DWG/DXF drawing in, one walkable 3D building out. Validation, ISO-structured `drawing_spec.md`, Code Mode multi-persona design, real-time-lit `scene.glb` and a self-contained `walkable_showcase.html`.
 
 ## Run
 
@@ -9,17 +9,19 @@ python3.12 -m venv .venv && . .venv/bin/activate
 pip install -e '.[dev]'
 strataiq-studio --help
 pytest
-ruff check . && mypy
+ruff check . && mypy        # mypy runs with strict = true
 ```
 
 The Dockerfile is a plain Python image: lighting is real-time, so there is no Blender, Node or texture tooling to install.
 
-`contracts/` holds the JSON schemas shared with the backend and frontend. All pipeline stages are stubs that raise `NotImplementedError`.
+`contracts/` holds the JSON schemas shared with the backend and frontend (`floorplan`, `template_manifest`, `building_manifest`, `hitl_override_patch`); `template_manifest` and `building_manifest` are generated from the Pydantic models and a test keeps them in sync.
 
 ## Structure
 
 - `constants.py`, `errors.py` (`PipelineError` hierarchy), `contracts.py` (schema-validated loading), `config.py` (validated settings)
-- `ingestion/`, `geometry/`, `webview/`, `tower/` single-purpose stages; each boundary validates input before work starts
+- `ingestion/`: `source_format.py` (the upload gate), `extract.py` (Stage 1 entry point used by the worker and the CLI), `ifc_parser.py` and `dxf_parser.py` (both produce `parsed.ParsedDrawing`), `dwg_converter.py`, `datum.py` (local datum, doorway cuts), `drawing_spec.py` and `spec_models.py` (the canonical spec), `preflight.py`
+- `geometry/` (GLB compiler, lighting), `webview/` (exporter and runtime bundle), `code_mode/`, `agents/`, `memory/`, `lineage/`
+- `tower/`: `ingest.py` (one building job end to end), `showcase.py`, `playable.py` (spawn, tour, unit shells per storey), `models.py` (job, completion and template manifest contracts), `callback.py`
 
 ## AI Art Director (Code Mode)
 
@@ -51,30 +53,30 @@ strataiq-studio ai-design --job-dir /path/to/job_dir --tenant-id acme --project-
 - *Use*: before the personas run, similar episodes and matching rules are injected into every persona's context as `EPISODIC_CASE_PRIORS` and `PROCEDURAL_PLAYBOOK_RULES`. `lineage.json` records `recalled_episode_ids` and `applied_procedural_rule_ids`; MLflow logs `episodic_priors_count`, `procedural_rules_count` and, after review, `human_acceptance_rate` and `human_override_rate`.
 - *Feedback*: `strataiq-studio record-feedback --tenant-id T --ai-patch a.json --human-patch h.json`, or a message on the `strataiq:studio:hitl-feedback` Redis list (what the backend's `POST /projects/{slug}/hitl-feedback` pushes). Disable all of it with `SELF_LEARNING_ENABLED=false`.
 
-**Storage** (`storage/local_store.py`): `LocalArtifactStore` reads uploads from `<LOCAL_STORAGE_ROOT>/tenants/<tenant>/projects/<project>/uploads/` and writes `scene.opt.glb`, `lightmap.ktx2`, `manifest.json`, `hitl_override_patch.json` and `lineage.json` atomically into `.../bundles/<version>/` (`ai-design --bundle-version v1` publishes the design outputs there). Ids and filenames are validated and resolved paths are confined to the root, symlinks included.
+**Storage** (`storage/local_store.py`): `LocalArtifactStore` reads uploads from `<LOCAL_STORAGE_ROOT>/tenants/<tenant>/projects/<project>/uploads/` and writes bundle files atomically into `.../bundles/<version>/` (`ai-design --bundle-version v1` publishes the design outputs there). Ids and filenames are validated and resolved paths are confined to the root, symlinks included.
 
-**MLflow**: each run logs a parent run (tags `tenant_id`, `project_id`, `agent_provider`, `source_sha256`; metrics `total_agent_duration_ms`, `critic_final_score`, `guardrail_rejection_rate`, later `human_acceptance_rate`), one child run per step (`duration_ms`, `ast_valid`, `guardrail_rejections`, `critic_score`) and the patch, lineage and scripts as artifacts. If MLflow is unreachable it degrades to `mlflow_fallback.jsonl` in the job dir; telemetry never fails a job. Set `MLFLOW_TRACKING_URI` (a `sqlite:///...` URI also works without a server).
+**MLflow**: each run logs a parent run (tags `tenant_id`, `project_id`, `agent_provider`, `source_sha256`; metrics `total_agent_duration_ms`, `critic_final_score`, `guardrail_rejection_rate`, later `human_acceptance_rate`), one child run per step (`duration_ms`, `ast_valid`, `guardrail_rejections`, `critic_score`) and the patch, lineage and scripts as artifacts. If MLflow is unreachable the job fails with a `PipelineExecutionError` naming the tracking URI (no silent fallback). Set `MLFLOW_TRACKING_URI` (a `sqlite:///...` URI also works without a server).
 
 Limits: the sandbox is in-process (AST whitelist, trace-based timeout and instruction cap). It does not bound memory, so for untrusted multi-tenant production run it in an isolate or subprocess; the SDK signatures are kept simple for that move.
 
 ## Worker
 
-`strataiq-studio worker` blocks on the Redis queue (`STRATAIQ_STUDIO_QUEUE`, default `strataiq:studio:jobs`; scratch files under `STRATAIQ_STUDIO_WORK_DIR`, default `.work`) and logs each job id it receives. Pipeline stages are still stubs, so jobs are skipped with a warning.
+`strataiq-studio worker` blocks on the Redis queue (`STRATAIQ_STUDIO_QUEUE`, default `strataiq:studio:jobs`) and the HITL feedback list. A job is a `BuildingIngestJob` (`job_type: BUILDING_INGEST`, ids and the stored upload name, nothing else); anything else is logged and discarded. Every job ends in a callback to the backend (`BACKEND_API_URL`, `INTERNAL_API_TOKEN`): READY with the derived building, or FAILED with the exact reason (`ExceptionType: message`), which the portal shows.
 
-## Floor templates (tower ingest)
+## One file to a walkable building
 
-The worker also consumes `FLOOR_TEMPLATE_INGEST` JSON jobs from the backend: `tower/ingest.py` reads the upload from the store, parses it, places it in a datum-centred frame, aligns it to the tower's reference template, pre-flights the drawing, runs the personas (a disabled or failing provider fails the job), resolves the lighting, and writes `bundles/tpl_<id>/{template_manifest.json,floorplan.json,hitl_override_patch.json,lineage.json,scene.glb,walkable_showcase.html,...}`. It then calls the backend (`BACKEND_API_URL`, `INTERNAL_API_TOKEN`); a failure is reported as `FAILED` with the reason.
+`tower/ingest.py` runs the whole pipeline once per upload; `strataiq-studio build-showcase model.ifc` runs the same thing with no database, Redis or containers (`--local-tracking` keeps MLflow in SQLite under `LOCAL_STORAGE_ROOT`). There are no configuration inputs: building name, storeys, heights and units come from the file.
 
-- **DXF conventions** (`ingestion/dxf_parser.py`): layers are recognised by name: `wall`, `room`/`space`/`area`, `unit`/`flat`/`apt`, `door`/`glaz`/`wind` (blocks named door/window also count). Without wall layers, unclassified lines are used. Room names come from text inside the polygon; core rooms (lift, stair, core, shaft) define the datum. Doorways are cut into the walls so floors are walkable.
-- **Scale**: `$INSUNITS`, else inferred from the drawing extents; an ambiguous result sets `needs_confirmation`, and `overall_length_m` fixes it.
-- **Sample drawings**: `python scripts/generate_sample_dxf.py out.dxf --variant typical|penthouse --units m|mm --origin X Y`.
-- **Loud failures**: there are no fallbacks. A drawing without walls, closed room boundaries, a unit outline or a door is rejected at pre-flight with the exact missing layers. A missing or failing `claude` CLI (exit code, reason and stderr are reported), a persona without a valid script, or an unreachable `MLFLOW_TRACKING_URI` all raise `PipelineExecutionError`, and the job is reported `FAILED` with that text (shown in the portal).
-- **Limits**: `.dwg` must be exported to DXF; IFC/FBX and `FULL_BUILDING_3D` are not implemented; only translation alignment is supported.
-- **Tower style**: `tower/style.py` keeps `style_profile.json` per tower (adopted from the first template, refreshed only from a human-approved patch of that same template) and forces the sun to match it.
+1. **Source gate** (`ingestion/source_format.py`, mirrored by the backend and the portal): magic bytes and structure, never just the extension. `.ifc` needs `ISO-10303-21;`, a complete header with `FILE_DESCRIPTION`/`FILE_NAME`/`FILE_SCHEMA` (`IFC2X3`, `IFC4`, `IFC4X3`, `IFC4X3_ADD1`, `IFC4X3_ADD2`), `DATA;` and `END-ISO-10303-21;`; `.dwg` needs `AC1015`-`AC1032`; `.dxf` needs `0/SECTION`, an `ENTITIES` section and `0/EOF` (or the binary sentinel). Everything else, including `.obj`, `.fbx`, `.stl`, `.blend` and extensions that contradict the content, raises `SourceValidationError` (`SOURCE_VALIDATION_FAILED`, a `PipelineExecutionError`).
+2. **Stage 1, pure code** (`ingestion/extract.py`, `strataiq-studio drawing-to-spec file`): parse, pre-flight, rebase to a local datum (core or bounding-box centre in plan, the lowest walkable storey in height, so georeferenced world coordinates land at (0, 0, 0)), then write `drawing_spec.md` and `floorplan.json` (key `drawing_spec` is the exact machine twin, one plan level per walkable storey).
+   - **IFC** (`ifc_parser.py`, `ifcopenshell`): exactly one `IfcBuilding`; storeys sorted by elevation, heights from the next storey (the top one from its tallest element). Walls (`IfcWall`/`IfcWallStandardCase`) become centrelines from the plan footprint's minimum rotated rectangle with measured thickness, base and height; doors and windows (`OverallWidth`, sill and head, host wall via `IfcRelFillsElement`/`IfcRelVoidsElement`); spaces (`IfcSpace` footprints, `LongName`); slabs; stairs, columns and curtain walls as oriented footprints; `IfcElementQuantity` values converted to SI with the project units; `IfcPropertySet`s; CRS (`IfcProjectedCRS`/`IfcMapConversion`) and true north. A storey with spaces and walls is walkable; units are `IfcZone` groups, else one outline per walkable storey.
+   - **DXF/DWG** (`dxf_parser.py`): geometry-first (layer and block names never decide what something is), as before; it maps to one derived storey (3.0 m, walls use the design height). DWG is converted locally with the ODA File Converter or LibreDWG `dwg2dxf`.
+   - **The spec** (`spec_models.py`, schema version 2): ISO 19650 information-container header (container id, source SHA-256, schema version, units, datum origin, coordinate reference), ISO 16739-1 hierarchy (`IfcProject -> IfcSite -> IfcBuilding -> IfcBuildingStorey -> IfcSpace`), element schedule, walls, openings, slabs, elements, rooms, units, topology (which spaces each door and window joins), quantities, property sets, annotations, warnings and notes. The Markdown is a deterministic, lossless rendering; the personas get it with layers, BIM tables and the twin dropped first when it is over budget.
+   - **Pre-flight**: no walls, no rooms/spaces, no dwelling outline or no door on a walkable storey is a `PreflightFailedError` naming what is missing and what was found.
+3. **Stage 2, Code Mode**: the five personas design through the guarded SDK (scene summary lists one level per storey). `geometry/compiler.py` compiles `scene.glb` with one node per walkable storey (`storey_node_<storey id>`, translated to its elevation): walls cut around openings using measured sill/head heights when the source has them, IFC slabs as floors, stairs as steps, columns, curtain walls as glass, room ceilings, staged furniture and pick shells. `geometry/lighting.py` resolves the real-time lighting (interior lights for the entry storey; the viewers move them per floor).
+4. **Stage 3, WebView** (`webview/exporter.py`): `walkable_showcase.html` embeds the runtime, model and config; each floor has its own GLB node, colliders and bounds, tour stops switch floors, and unit cards show `A-101`-style codes per floor. `webview_runtime/` is the source (`npm install && npm run build` regenerates the committed bundle).
+5. **Outputs**: `template_manifest.json` (v2, `levels[]` per walkable storey), `drawing_spec.md`, `floorplan.json`, `scene_plan.json`, `hitl_override_patch.json`, `lineage.json`, `scene.glb`, `walkable_showcase.html` in `bundles/tpl_<template id>/`, and a completion carrying `building {name, source_format, schema_version, storeys[]}` and unit shells with their floor numbers.
 
-## Drawing to walkable showcase
+Loud failures: there are no fallbacks. A rejected source, a parse or pre-flight failure, a missing DWG converter, a missing or failing `claude` CLI, a persona without a valid script and an unreachable MLflow all fail the job with the exact cause.
 
-- **Stage 1** `ingestion/dwg_dxf_to_markdown.py` (`strataiq-studio drawing-to-spec plan.dxf`): `drawing_spec.md` + `floorplan.json` with no AI. `.dwg` needs the ODA File Converter (`ODA_FILE_CONVERTER`, `PATH` or the macOS app folder); otherwise upload a `.dxf`.
-- **Stage 2** `geometry/` + `code_mode/sdk.py`: the personas also get `get_drawing`, `configure_geometry`, `set_viewer_experience` (spatial architect) and `set_ambient_mood` (lighting director), all range- and reference-checked (`geometry/viewer_config.py`: plain text only, real room and unit ids). `geometry/compiler.py` extrudes walls around the measured door and window openings, floor and ceiling slabs, unit pick shells and staged furniture into an unlit PBR `scene.glb`. The GLB carries per-face normals and PBR materials and no baked lighting. `geometry/lighting.py` resolves the design rig and mood into a `LightingSpec` (sun direction, colour and intensity from elevation and azimuth; sky, hemisphere and environment per HDRI preset and mood; up to eight room lights sized by room area and coloured by `room_light_kelvin`; a shadow volume fitted to the model; AO settings). It is the single source of truth: it is written into `template_manifest.json` and the standalone HTML, and `tests/fixtures/lighting_vectors.json` is a shared contract that the frontend's `npm run check:lighting` verifies its mirrored formula against.
-- **Stage 3** `webview/exporter.py` embeds `webview/runtime.bundle.js`, the model and the config into `walkable_showcase.html`. The runtime source is `webview_runtime/` (`cd webview_runtime && npm install && npm run build` regenerates the committed bundle).
-- A floor ingest writes `drawing_spec.md`, `floorplan.json`, `scene_plan.json`, `scene.glb` and `walkable_showcase.html` into the template bundle; the manifest `assets` gain `scene_glb`, `walkable_html`, `drawing_spec_md` and `bake.status` is `REALTIME`. `webview_runtime/src/lighting.js` applies the spec: ACES tone mapping, a PCF soft shadow map, a `RoomEnvironment` reflection map, hemisphere fill, the sun, room lights and a GTAO ambient-occlusion pass. AO switches itself off, with a visible note, on software rendering, touch devices or a sustained low frame rate; `?ao=on` / `?ao=off` override it.
+Samples: `python scripts/generate_sample_ifc.py out.ifc --schema IFC2X3|IFC4|IFC4X3_ADD2 --storeys 2` (walls with door and window openings, spaces, slabs, a stair, columns, base quantities and property sets) and `python scripts/generate_sample_dxf.py out.dxf --variant 2bhk|typical|penthouse --units m|mm --origin X Y`.

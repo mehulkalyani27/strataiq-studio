@@ -20,7 +20,7 @@ from strataiq_studio.geometry.lighting import (
 )
 from strataiq_studio.geometry.plan import GeometryPlan
 from strataiq_studio.geometry.viewer_config import AmbientMood
-from strataiq_studio.ingestion.dwg_dxf_to_markdown import SpecArtifacts, convert_drawing_to_spec
+from strataiq_studio.ingestion.extract import SpecArtifacts, extract_drawing_spec
 from strataiq_studio.ingestion.sample_dxf import build_sample_floor_dxf
 from strataiq_studio.models import HitlOverridePatch, LightingRig
 
@@ -30,7 +30,7 @@ VECTORS = Path(__file__).parent / "fixtures" / "lighting_vectors.json"
 @pytest.fixture(scope="module")
 def artifacts(tmp_path_factory: pytest.TempPathFactory) -> SpecArtifacts:
     root = tmp_path_factory.mktemp("lighting")
-    return convert_drawing_to_spec(build_sample_floor_dxf(root / "plan.dxf", variant="2bhk"), root / "ws")
+    return extract_drawing_spec(build_sample_floor_dxf(root / "plan.dxf", variant="2bhk"), root / "ws")
 
 
 def rig(**changes: object) -> LightingRig:

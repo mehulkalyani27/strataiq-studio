@@ -1,50 +1,5 @@
 {
   "$defs": {
-    "AlignmentMethod": {
-      "enum": [
-        "REFERENCE",
-        "CORE_CENTROID",
-        "WALL_GRID_VOTE",
-        "BBOX_CENTER",
-        "MANUAL"
-      ],
-      "title": "AlignmentMethod",
-      "type": "string"
-    },
-    "AlignmentResult": {
-      "properties": {
-        "confidence": {
-          "maximum": 1.0,
-          "minimum": 0.0,
-          "title": "Confidence",
-          "type": "number"
-        },
-        "method": {
-          "$ref": "#/$defs/AlignmentMethod"
-        },
-        "offset_xy": {
-          "maxItems": 2,
-          "minItems": 2,
-          "prefixItems": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "number"
-            }
-          ],
-          "title": "Offset Xy",
-          "type": "array"
-        }
-      },
-      "required": [
-        "offset_xy",
-        "method",
-        "confidence"
-      ],
-      "title": "AlignmentResult",
-      "type": "object"
-    },
     "AmbientMood": {
       "enum": [
         "NEUTRAL",
@@ -80,10 +35,6 @@
     },
     "BakeState": {
       "properties": {
-        "ceiling_height_m": {
-          "title": "Ceiling Height M",
-          "type": "number"
-        },
         "input_sha256": {
           "title": "Input Sha256",
           "type": "string"
@@ -95,8 +46,7 @@
       },
       "required": [
         "status",
-        "input_sha256",
-        "ceiling_height_m"
+        "input_sha256"
       ],
       "title": "BakeState",
       "type": "object"
@@ -358,7 +308,6 @@
       "enum": [
         "HEADER",
         "INFERRED",
-        "USER_LENGTH",
         "ASSUMED"
       ],
       "title": "ScaleMethod",
@@ -494,6 +443,104 @@
         "intensity"
       ],
       "title": "Sun",
+      "type": "object"
+    },
+    "TemplateLevel": {
+      "additionalProperties": false,
+      "description": "One walkable storey: its plan geometry in the shared local frame, with y=0 at this storey's floor.",
+      "properties": {
+        "bounds": {
+          "$ref": "#/$defs/Bounds"
+        },
+        "elevation_m": {
+          "title": "Elevation M",
+          "type": "number"
+        },
+        "floor_number": {
+          "minimum": 1,
+          "title": "Floor Number",
+          "type": "integer"
+        },
+        "glb_node": {
+          "title": "Glb Node",
+          "type": "string"
+        },
+        "height_m": {
+          "exclusiveMinimum": 0,
+          "title": "Height M",
+          "type": "number"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "openings": {
+          "items": {
+            "$ref": "#/$defs/Opening"
+          },
+          "title": "Openings",
+          "type": "array"
+        },
+        "rooms": {
+          "items": {
+            "$ref": "#/$defs/Room"
+          },
+          "title": "Rooms",
+          "type": "array"
+        },
+        "spawn": {
+          "$ref": "#/$defs/Spawn"
+        },
+        "storey_id": {
+          "title": "Storey Id",
+          "type": "string"
+        },
+        "tour": {
+          "items": {
+            "$ref": "#/$defs/TourStop"
+          },
+          "title": "Tour",
+          "type": "array"
+        },
+        "unit_shells": {
+          "items": {
+            "$ref": "#/$defs/UnitShell"
+          },
+          "title": "Unit Shells",
+          "type": "array"
+        },
+        "wall_colliders": {
+          "items": {
+            "$ref": "#/$defs/WallCollider"
+          },
+          "title": "Wall Colliders",
+          "type": "array"
+        },
+        "walls": {
+          "items": {
+            "$ref": "#/$defs/Wall"
+          },
+          "title": "Walls",
+          "type": "array"
+        }
+      },
+      "required": [
+        "storey_id",
+        "name",
+        "floor_number",
+        "elevation_m",
+        "height_m",
+        "glb_node",
+        "spawn",
+        "bounds",
+        "rooms",
+        "walls",
+        "wall_colliders",
+        "openings",
+        "unit_shells",
+        "tour"
+      ],
+      "title": "TemplateLevel",
       "type": "object"
     },
     "TourStop": {
@@ -725,11 +772,8 @@
     }
   },
   "additionalProperties": false,
-  "description": "Per-template runtime manifest in a datum-centred local frame (meters, x/z plane, y up, y=0 is the floor).",
+  "description": "Runtime manifest of one ingested building in a datum-centred local frame (metres, x/z plane, y up).",
   "properties": {
-    "alignment": {
-      "$ref": "#/$defs/AlignmentResult"
-    },
     "assets": {
       "additionalProperties": {
         "anyOf": [
@@ -747,22 +791,9 @@
     "bake": {
       "$ref": "#/$defs/BakeState"
     },
-    "bbox_center_xy": {
-      "maxItems": 2,
-      "minItems": 2,
-      "prefixItems": [
-        {
-          "type": "number"
-        },
-        {
-          "type": "number"
-        }
-      ],
-      "title": "Bbox Center Xy",
-      "type": "array"
-    },
-    "bounds": {
-      "$ref": "#/$defs/Bounds"
+    "building_name": {
+      "title": "Building Name",
+      "type": "string"
     },
     "coordinate_system": {
       "default": "Y_UP_METERS",
@@ -790,40 +821,35 @@
       ],
       "title": "Core Centroid Xy"
     },
+    "datum_elevation_m": {
+      "title": "Datum Elevation M",
+      "type": "number"
+    },
     "datum_source": {
       "title": "Datum Source",
       "type": "string"
     },
-    "design_vibe": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "title": "Design Vibe"
+    "levels": {
+      "items": {
+        "$ref": "#/$defs/TemplateLevel"
+      },
+      "minItems": 1,
+      "title": "Levels",
+      "type": "array"
     },
     "lighting": {
       "$ref": "#/$defs/LightingSpec"
     },
-    "openings": {
-      "items": {
-        "$ref": "#/$defs/Opening"
-      },
-      "title": "Openings",
-      "type": "array"
-    },
-    "rooms": {
-      "items": {
-        "$ref": "#/$defs/Room"
-      },
-      "title": "Rooms",
-      "type": "array"
-    },
     "scale": {
       "$ref": "#/$defs/ScaleInfo"
+    },
+    "schema_version": {
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "source_format": {
+      "title": "Source Format",
+      "type": "string"
     },
     "source_origin_xy": {
       "maxItems": 2,
@@ -839,26 +865,9 @@
       "title": "Source Origin Xy",
       "type": "array"
     },
-    "spawn": {
-      "$ref": "#/$defs/Spawn"
-    },
     "template_id": {
       "title": "Template Id",
       "type": "string"
-    },
-    "tour": {
-      "items": {
-        "$ref": "#/$defs/TourStop"
-      },
-      "title": "Tour",
-      "type": "array"
-    },
-    "unit_shells": {
-      "items": {
-        "$ref": "#/$defs/UnitShell"
-      },
-      "title": "Unit Shells",
-      "type": "array"
     },
     "units": {
       "default": "meters",
@@ -866,42 +875,22 @@
       "type": "string"
     },
     "version": {
-      "default": "1",
+      "default": "2",
       "title": "Version",
       "type": "string"
-    },
-    "wall_colliders": {
-      "items": {
-        "$ref": "#/$defs/WallCollider"
-      },
-      "title": "Wall Colliders",
-      "type": "array"
-    },
-    "walls": {
-      "items": {
-        "$ref": "#/$defs/Wall"
-      },
-      "title": "Walls",
-      "type": "array"
     }
   },
   "required": [
     "template_id",
+    "source_format",
+    "schema_version",
+    "building_name",
     "datum_source",
     "source_origin_xy",
-    "bbox_center_xy",
+    "datum_elevation_m",
     "core_centroid_xy",
-    "spawn",
-    "bounds",
-    "rooms",
-    "walls",
-    "wall_colliders",
-    "openings",
-    "unit_shells",
-    "tour",
     "scale",
-    "alignment",
-    "design_vibe",
+    "levels",
     "bake",
     "lighting",
     "assets"

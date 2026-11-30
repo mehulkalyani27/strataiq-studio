@@ -35,7 +35,7 @@ const camera = new PerspectiveCamera(70, 1, 0.05, 200)
 camera.rotation.order = 'YXZ'
 
 const state = {
-  floor: floors[0]?.id ?? 'floor-1', yaw: manifest.spawn.yaw, pitch: 0,
+  floor: manifest.spawn.floor ?? floors[0]?.id, yaw: manifest.spawn.yaw, pitch: 0,
   pos: new Vector3(manifest.spawn.x, 0, manifest.spawn.z), target: null, fly: null, keys: new Set(),
 }
 const lighting = createLighting(renderer, scene, camera, lightingSpec, (text) => {
@@ -47,7 +47,8 @@ const floorGroups = new Map()
 const pickables = []
 let hoverUnit = null
 
-function elevationOf(id) { return floors.find((f) => f.id === id)?.elevation_m ?? 0 }
+function floorOf(id) { return floors.find((f) => f.id === id) ?? floors[0] }
+function elevationOf(id) { return floorOf(id).elevation_m }
 
 function resize() {
   const { clientWidth: w, clientHeight: h } = document.body
@@ -59,10 +60,10 @@ function resize() {
 window.addEventListener('resize', resize)
 
 function pushOut(p) {
-  const b = manifest.bounds
+  const { bounds: b, colliders } = floorOf(state.floor)
   p.x = MathUtils.clamp(p.x, b.min_x + RADIUS, b.max_x - RADIUS)
   p.z = MathUtils.clamp(p.z, b.min_z + RADIUS, b.max_z - RADIUS)
-  for (const wall of manifest.colliders) {
+  for (const wall of colliders) {
     const dx = wall.x1 - wall.x0, dz = wall.z1 - wall.z0
     const lenSq = dx * dx + dz * dz
     if (lenSq === 0) continue
@@ -106,6 +107,7 @@ function setFloor(id) {
 }
 
 function teleport(stop) {
+  if (stop.floor && stop.floor !== state.floor) setFloor(stop.floor)
   state.target = null
   state.fly = { from: state.pos.clone(), fromYaw: state.yaw, toYaw: stop.yaw, to: new Vector3(stop.x, 0, stop.z), t: 0 }
   const note = $('note')
@@ -247,15 +249,14 @@ function decode(base64) {
 }
 
 new GLTFLoader().parse(decode(data.glb_base64), '', (gltf) => {
-  const template = gltf.scene
+  const accents = new Map(config.unit_hotspots.map((h) => [h.local_id, h.accent_hex]))
   for (const floor of floors) {
+    const storey = gltf.scene.getObjectByName(floor.node)
+    if (!storey) throw new Error(`the model has no node ${floor.node}`)
     const group = new Group()
-    const clone = floor === floors[0] ? template : template.clone(true)
-    group.add(clone)
-    group.position.y = floor.elevation_m
+    group.add(storey)
     group.userData.floors = []
-    const accents = new Map(config.unit_hotspots.map((h) => [h.local_id, h.accent_hex]))
-    clone.traverse((node) => {
+    storey.traverse((node) => {
       if (!(node instanceof Mesh)) return
       const name = node.name
       if (name.startsWith('pick_')) {

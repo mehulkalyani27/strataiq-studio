@@ -29,12 +29,10 @@ def extract_signature(floorplan: FloorPlan) -> ArchitecturalSignature:
     )
 
 
-def signature_tags(signature: ArchitecturalSignature, tower_id: str | None = None) -> list[str]:
+def signature_tags(signature: ArchitecturalSignature) -> list[str]:
     area = signature.total_area_sqm
     size = "compact" if area < COMPACT_AREA_SQM else "standard" if area < STANDARD_AREA_SQM else "large"
     tags = [f"room_type:{room_type}" for room_type in signature.room_types] + [f"size:{size}"]
     if signature.ceiling_height_m >= HIGH_CEILING_M:
         tags.append("ceiling:high")
-    if tower_id:
-        tags.append(f"tower:{tower_id}")
     return sorted(tags)

@@ -2,7 +2,6 @@ import base64
 import hashlib
 import json
 import math
-from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -19,8 +18,6 @@ from strataiq_studio.storage.atomic import atomic_write_bytes, atomic_write_text
 WALKABLE_HTML_FILENAME = "walkable_showcase.html"
 SCENE_GLB_FILENAME = "scene.glb"
 RUNTIME_RESOURCE = "runtime.bundle.js"
-DEFAULT_FLOOR_HEIGHT_M = 3.0
-EYE_HEIGHT_M = 1.65
 MIN_COLLIDER_M = 0.05
 
 STYLE = """
@@ -62,20 +59,6 @@ BODY = """
 """
 
 
-@dataclass(frozen=True)
-class FloorEntry:
-    id: str
-    label: str
-    elevation_m: float
-
-
-def floors_for_range(floor_start: int, floor_end: int, height_m: float = DEFAULT_FLOOR_HEIGHT_M) -> list[FloorEntry]:
-    return [
-        FloorEntry(f"floor-{n}", f"Floor {n}" if n else "Ground", round((n - floor_start) * height_m, 3))
-        for n in range(floor_start, floor_end + 1)
-    ]
-
-
 def _door_spans(wall: SpecWall, spec: DrawingSpec) -> list[tuple[float, float]]:
     dx, dz = wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]
     length = math.hypot(dx, dz)
@@ -88,13 +71,13 @@ def _door_spans(wall: SpecWall, spec: DrawingSpec) -> list[tuple[float, float]]:
     return sorted(spans)
 
 
-def walk_colliders(spec: DrawingSpec) -> list[dict[str, float]]:
-    """Wall segments the walker slides along; door spans are left open so rooms stay connected."""
+def walk_colliders(spec: DrawingSpec, storey_id: str) -> list[dict[str, float]]:
+    """Wall segments the walker slides along on one storey; door spans are left open so rooms stay connected."""
     colliders: list[dict[str, float]] = []
     for wall in spec.walls:
         dx, dz = wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]
         length = math.hypot(dx, dz)
-        if length < MIN_COLLIDER_M:
+        if wall.storey_id != storey_id or length < MIN_COLLIDER_M:
             continue
         ux, uz = dx / length, dz / length
         cursor = 0.0
@@ -113,6 +96,13 @@ def walk_colliders(spec: DrawingSpec) -> list[dict[str, float]]:
     return colliders
 
 
+def storey_bounds(spec: DrawingSpec, storey_id: str) -> dict[str, float]:
+    points = [p for w in spec.walls if w.storey_id == storey_id for p in (w.start, w.end)]
+    points += [p for r in spec.rooms if r.storey_id == storey_id for p in r.polygon]
+    xs, zs = [p[0] for p in points], [p[1] for p in points]
+    return {"min_x": min(xs), "min_z": min(zs), "max_x": max(xs), "max_z": max(zs)}
+
+
 def _yaw_towards(origin: tuple[float, float], target: tuple[float, float]) -> float:
     return math.atan2(-(target[0] - origin[0]), -(target[1] - origin[1]))
 
@@ -129,18 +119,20 @@ def _farthest_vertex(polygon: list[tuple[float, float]], origin: tuple[float, fl
 
 
 def tour_stops(spec: DrawingSpec, config: ViewerExperienceConfig) -> list[dict[str, Any]]:
-    rooms = {room.id: [(p[0], p[1]) for p in room.polygon] for room in spec.rooms}
+    rooms = {room.id: room for room in spec.rooms}
     stops = []
     for stop in config.tour_stops:
-        polygon = rooms.get(stop.room_id)
-        if not polygon:
+        room = rooms.get(stop.room_id)
+        if room is None:
             continue
+        polygon = [(p[0], p[1]) for p in room.polygon]
         x, z = _stand_point(polygon)
         stops.append(
             {
                 "id": stop.id,
                 "label": stop.label,
                 "narration": stop.narration,
+                "floor": room.storey_id,
                 "x": round(x, 3),
                 "z": round(z, 3),
                 "yaw": round(_yaw_towards((x, z), _farthest_vertex(polygon, (x, z))), 4),
@@ -149,18 +141,25 @@ def tour_stops(spec: DrawingSpec, config: ViewerExperienceConfig) -> list[dict[s
     return stops
 
 
-def _spawn(spec: DrawingSpec, patch: HitlOverridePatch, stops: list[dict[str, Any]]) -> dict[str, float]:
-    low, high = spec.frame.bounds_min, spec.frame.bounds_max
+def _storey_at(spec: DrawingSpec, x: float, z: float) -> str | None:
+    point = Point(x, z)
+    return next((r.storey_id for r in spec.rooms if Polygon(r.polygon).contains(point)), None)
+
+
+def _spawn(spec: DrawingSpec, patch: HitlOverridePatch, stops: list[dict[str, Any]]) -> dict[str, Any]:
+    entry = spec.walkable_storeys()[0].id
     for waypoint in patch.camera_waypoints:
         x, _, z = waypoint.position_xyz
-        if low[0] <= x <= high[0] and low[1] <= z <= high[1]:
+        storey = _storey_at(spec, x, z)
+        if storey is not None:
             look = waypoint.look_at_xyz
             yaw = _yaw_towards((x, z), (look[0], look[2])) if (look[0], look[2]) != (x, z) else 0.0
-            return {"x": x, "z": z, "yaw": round(yaw, 4)}
+            return {"x": x, "z": z, "yaw": round(yaw, 4), "floor": storey}
     if stops:
-        return {"x": stops[0]["x"], "z": stops[0]["z"], "yaw": stops[0]["yaw"]}
-    centre = Point((low[0] + high[0]) / 2, (low[1] + high[1]) / 2)
-    return {"x": float(centre.x), "z": float(centre.y), "yaw": 0.0}
+        return {key: stops[0][key] for key in ("x", "z", "yaw", "floor")}
+    bounds = storey_bounds(spec, entry)
+    centre = ((bounds["min_x"] + bounds["max_x"]) / 2, (bounds["min_z"] + bounds["max_z"]) / 2)
+    return {"x": centre[0], "z": centre[1], "yaw": 0.0, "floor": entry}
 
 
 def _safe_json(value: Any) -> str:  # noqa: ANN401
@@ -180,28 +179,28 @@ def build_runtime_data(  # noqa: PLR0913, PLR0917
     scene: CompiledScene,
     config: ViewerExperienceConfig,
     patch: HitlOverridePatch,
-    floors: list[FloorEntry],
     lighting: LightingSpec,
-    unit_codes: dict[str, dict[str, str]] | None = None,
+    unit_codes: dict[str, dict[str, str]],
 ) -> dict[str, Any]:
     stops = tour_stops(spec, config)
     return {
         "glb_base64": base64.b64encode(scene.glb).decode("ascii"),
-        "manifest": {
-            "spawn": _spawn(spec, patch, stops),
-            "colliders": walk_colliders(spec),
-            "bounds": {
-                "min_x": spec.frame.bounds_min[0],
-                "min_z": spec.frame.bounds_min[1],
-                "max_x": spec.frame.bounds_max[0],
-                "max_z": spec.frame.bounds_max[1],
-            },
-        },
+        "manifest": {"spawn": _spawn(spec, patch, stops)},
         "config": config.model_dump(mode="json"),
         "lighting": lighting.model_dump(mode="json"),
         "tour": stops,
-        "floors": [{"id": f.id, "label": f.label, "elevation_m": f.elevation_m} for f in floors],
-        "unit_codes": unit_codes or {},
+        "floors": [
+            {
+                "id": storey.id,
+                "label": storey.name,
+                "elevation_m": storey.elevation_m,
+                "node": scene.storey_nodes[storey.id],
+                "colliders": walk_colliders(spec, storey.id),
+                "bounds": storey_bounds(spec, storey.id),
+            }
+            for storey in spec.walkable_storeys()
+        ],
+        "unit_codes": unit_codes,
     }
 
 
@@ -229,16 +228,13 @@ def export_walkable_showcase(  # noqa: PLR0913, PLR0917
     scene: CompiledScene,
     config: ViewerExperienceConfig,
     patch: HitlOverridePatch,
-    floors: list[FloorEntry],
     lighting: LightingSpec,
-    unit_codes: dict[str, dict[str, str]] | None = None,
+    unit_codes: dict[str, dict[str, str]],
 ) -> dict[str, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     glb_path = out_dir / SCENE_GLB_FILENAME
     atomic_write_bytes(glb_path, scene.glb)
     html_path = out_dir / WALKABLE_HTML_FILENAME
-    html = render_html(
-        build_runtime_data(spec, scene, config, patch, floors, lighting, unit_codes), config.welcome.title
-    )
+    html = render_html(build_runtime_data(spec, scene, config, patch, lighting, unit_codes), config.welcome.title)
     atomic_write_text(html_path, html)
     return {"scene_glb": glb_path, "walkable_html": html_path}
