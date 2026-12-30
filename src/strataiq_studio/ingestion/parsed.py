@@ -53,6 +53,13 @@ class SlabInfo:
     global_id: str | None
     name: str
     predefined_type: str
+    slope_deg: float = 0.0
+
+
+@dataclass(frozen=True)
+class MaterialLayerInfo:
+    name: str
+    thickness_m: float
 
 
 @dataclass(frozen=True)
@@ -112,6 +119,7 @@ class ParsedDrawing:
     elements: list[ElementInfo] = field(default_factory=list)
     quantities: list[QuantityInfo] = field(default_factory=list)
     property_sets: list[PropertySetInfo] = field(default_factory=list)
+    material_layers: dict[str, list[MaterialLayerInfo]] = field(default_factory=dict)
     coordinate_reference: str = "LOCAL_ENGINEERING"
     true_north_deg: float | None = None
     originating_application: str | None = None

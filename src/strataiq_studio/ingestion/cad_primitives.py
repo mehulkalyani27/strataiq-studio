@@ -1,7 +1,7 @@
 import math
 import re
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -52,6 +52,16 @@ class Primitives:
     labels: list[Label] = field(default_factory=list)
     counts: dict[str, dict[str, int]] = field(default_factory=lambda: defaultdict(lambda: defaultdict(int)))
     skipped_hidden: int = 0
+
+
+def restrict(prims: Primitives, keep: Callable[[str], bool]) -> Primitives:
+    return Primitives(
+        segments=[s for s in prims.segments if keep(s.layer)],
+        arcs=[a for a in prims.arcs if keep(a.layer)],
+        labels=[label for label in prims.labels if keep(label.layer)],
+        counts=prims.counts,
+        skipped_hidden=prims.skipped_hidden,
+    )
 
 
 def _hidden_layers(document: Any) -> set[str]:  # noqa: ANN401

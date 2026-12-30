@@ -4,11 +4,13 @@ import json
 import shutil
 import sys
 from collections.abc import Sequence
+from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
 from strataiq_studio.agents.models import DesignJobContext
 from strataiq_studio.config import Settings
+from strataiq_studio.conformance import evaluate_source
 from strataiq_studio.errors import PipelineError
 from strataiq_studio.ingestion.extract import extract_drawing_spec
 from strataiq_studio.lineage.tracker import sha256_file
@@ -21,6 +23,7 @@ from strataiq_studio.webview.exporter import WALKABLE_HTML_FILENAME
 from strataiq_studio.worker import consume_jobs, run_design_step
 
 DEFAULT_TENANT_ID = "00000000-0000-0000-0000-000000000001"
+EXIT_NONCONFORMING = 3
 
 
 def _build_showcase(args: argparse.Namespace) -> int:
@@ -64,6 +67,17 @@ def _build_showcase(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_conformance(args: argparse.Namespace) -> int:
+    try:
+        profile, violations = evaluate_source(args.source_path)
+    except PipelineError as error:
+        sys.stderr.write(f"Conformance check failed: {error}\n")
+        return 1
+    report = {"profile": profile, "violations": [asdict(violation) for violation in violations]}
+    sys.stdout.write(json.dumps(report) + "\n")
+    return EXIT_NONCONFORMING if violations else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="strataiq-studio")
     subcommands = parser.add_subparsers(dest="command")
@@ -73,6 +87,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     to_spec.add_argument("source_path", type=Path)
     to_spec.add_argument("--workspace", type=Path, default=None, help="Defaults to a folder under LOCAL_STORAGE_ROOT")
+    check = subcommands.add_parser(
+        "check-conformance",
+        help="Print a JSON report as the last stdout line for one .ifc/.dwg/.dxf; exit 0 conforms, 3 not, 1 error",
+    )
+    check.add_argument("source_path", type=Path)
     build = subcommands.add_parser(
         "build-showcase",
         help="Run the whole pipeline once on one .ifc/.dwg/.dxf; needs no database, Redis or containers",
@@ -118,6 +137,8 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0911
             return 1
         sys.stdout.write(f"{artifacts.markdown_path}\n{artifacts.floorplan_path}\n")
         return 0
+    if args.command == "check-conformance":
+        return _check_conformance(args)
     if args.command == "build-showcase":
         return _build_showcase(args)
     if args.command == "worker":

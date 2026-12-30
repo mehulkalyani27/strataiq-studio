@@ -1,5 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field
 
+from strataiq_studio.qto.models import QtoSummary
+
 DEFAULT_UNIT_PREFIX = "A"
 
 
@@ -29,6 +31,7 @@ class ManifestTemplate(BaseModel):
     error: str | None = None
     manifest_path: str | None
     floors: list[int]
+    qto: QtoSummary | None = None
 
 
 class ManifestTower(BaseModel):

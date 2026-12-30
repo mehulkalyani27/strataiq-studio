@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "QtoSchedule",
+  "type": "object",
+  "required": ["schema_version", "rule_table", "strict", "elements", "aggregated", "class_counts", "totals", "assumptions", "warnings"],
+  "properties": {
+    "schema_version": { "const": "1" },
+    "rule_table": {
+      "type": "object",
+      "required": ["id", "version", "sha256"],
+      "properties": {
+        "id": { "type": "string" },
+        "version": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "strict": { "type": "boolean" },
+    "class_counts": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+    "totals": {
+      "type": "object",
+      "required": ["wall_net_area_sqm", "wall_volume_m3", "slab_net_area_sqm", "slab_volume_m3", "roof_true_area_sqm", "roof_volume_m3"],
+      "additionalProperties": { "type": "number", "minimum": 0 }
+    },
+    "aggregated": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["item_id", "description", "quantity", "unit", "formula_ids", "element_count"],
+        "properties": {
+          "quantity": { "type": "number", "minimum": 0 },
+          "unit": { "enum": ["m", "m2", "m3", "kg", "nos"] }
+        }
+      }
+    },
+    "elements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["element_id", "kind", "storey_id", "classification", "classification_rule_id", "classification_basis", "gross_area_sqm", "deducted_area_sqm", "net_area_sqm", "volume_m3", "layers", "items", "checks"],
+        "properties": {
+          "kind": { "enum": ["wall", "slab", "roof"] },
+          "classification_basis": { "enum": ["EXPLICIT_IFC", "MEASURED", "RULE", "DEFAULT_CONST"] },
+          "gross_area_sqm": { "type": "number", "minimum": 0 },
+          "net_area_sqm": { "type": "number", "minimum": 0 },
+          "volume_m3": { "type": "number", "minimum": 0 },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["item_id", "quantity", "unit", "formula_id", "rule_id"],
+              "properties": {
+                "quantity": { "type": "number", "minimum": 0 },
+                "unit": { "enum": ["m", "m2", "m3", "kg", "nos"] }
+              }
+            }
+          }
+        }
+      }
+    },
+    "assumptions": { "type": "array", "items": { "type": "string" } },
+    "warnings": { "type": "array", "items": { "type": "string" } }
+  }
+}

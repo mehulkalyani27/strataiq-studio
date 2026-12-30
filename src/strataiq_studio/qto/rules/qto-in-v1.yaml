@@ -1,0 +1,147 @@
+id: qto-in-v1
+version: "1.0.0"
+title: StrataIQ deterministic quantity take-off rule table (Indian practice, metric)
+notes: >
+  Constants follow IS 1200 (measurement), IS 456 (RCC), IS 2212 / IS 1905 (masonry) and CPWD norms as recalled by the
+  authors; none has been verified against the licensed text. Each section carries its own `source` for audit.
+thresholds:
+  source: IS 1200 Part 3 (masonry) cl. on deductions; StrataIQ classification thresholds
+  min_dimension_m: 0.001
+  opening_no_deduction_sqm: 0.1
+  geometry_tolerance_m: 0.02
+  layer_thickness_tolerance_m: 0.005
+  exterior_probe_offset_m: 0.05
+  parapet_max_height_m: 1.2
+  drywall_max_thickness_m: 0.125
+  grade_slab_max_elevation_m: 0.05
+  balcony_max_area_sqm: 15.0
+  balcony_min_outside_ratio: 0.6
+  wet_slab_min_cover_ratio: 0.9
+  pitched_min_slope_deg: 5.0
+layer_keywords:
+  source: StrataIQ keyword rule applied to IfcMaterialLayer names (case-insensitive substring)
+  finish: [plaster, render, stucco, paint, finish, tile, skim]
+  board: [gypsum, plasterboard, drywall, stud]
+wet_rooms:
+  source: StrataIQ keyword rule (room names are exact tokens, case-insensitive)
+  keywords: [bath, bathroom, toilet, wc, washroom, restroom, kitchen, laundry, utility, shower]
+dxf_defaults:
+  source: StrataIQ DEFAULT_CONST for drawings that carry no explicit value
+  storey_height_m: 3.0
+  slab_thickness_m: 0.15
+  door: {sill_m: 0.0, head_m: 2.1}
+  window: {sill_m: 0.9, head_m: 2.1}
+masonry:
+  source: IS 1077 / IS 2212 modular brick; CPWD 2019 analysis of rates (recalled)
+  unit: {nominal_m: [0.2, 0.1, 0.1], actual_m: [0.19, 0.09, 0.09]}
+  mortar_mix: {cement: 1.0, sand: 6.0}
+  wet_to_dry_factor: 1.33
+  cement_density_kg_m3: 1440.0
+  cement_bag_kg: 50.0
+plaster:
+  source: CPWD plastering norms (recalled)
+  mortar_mix: {cement: 1.0, sand: 4.0}
+  wet_to_dry_factor: 1.27
+  internal_thickness_m: 0.012
+  external_thickness_m: 0.02
+drywall:
+  source: IS 14862 gypsum board; manufacturer stud practice
+  board_thickness_m: 0.0125
+  boards_per_face: 1
+  stud_spacing_m: 0.6
+  track_rows: 2
+wet_wall:
+  source: StrataIQ rule; CPWD waterproofing and dado tiling practice
+  tile_height_m: 2.1
+  waterproof_height_m: 1.8
+concrete:
+  source: IS 456 cl. 9.3 nominal mixes; dry volume factor 1.54
+  dry_volume_factor: 1.54
+  mixes:
+    M20: {cement: 1.0, sand: 1.5, aggregate: 3.0}
+    M25: {cement: 1.0, sand: 1.0, aggregate: 2.0}
+  cement_density_kg_m3: 1440.0
+  cement_bag_kg: 50.0
+  min_steel_ratio: 0.0012
+  steel_density_kg_m3: 7850.0
+slab_design:
+  source: IS 456 cl. 23.2 (span/depth), cl. 24.1 (two-way slabs), cl. 26.4 (cover)
+  basic_ratio: {cantilever: 7.0, simply_supported: 20.0, continuous: 26.0}
+  two_way_ratio: {simply_supported: 35.0, continuous: 40.0}
+  two_way_max_aspect: 2.0
+  steel_stress_n_mm2: 240.0
+  steel_percentage: 0.3
+  modification_cap: 2.0
+  cover_m: 0.02
+  bar_diameter_m: 0.01
+wall_assemblies:
+  source: StrataIQ assembly table
+  exterior_load_bearing:
+    rule: WC-EXT
+    core: brick_masonry
+    core_mix: M25
+    faces: [{finish: plaster_external}, {finish: plaster_internal}]
+    wet_face: false
+  interior_partition:
+    rule: WC-INT
+    core: brick_masonry
+    faces: [{finish: plaster_internal}, {finish: plaster_internal}]
+    wet_face: false
+  drywall_stud:
+    rule: WC-DRY
+    core: gypsum_stud
+    faces: []
+    wet_face: false
+  wet_zone_wall:
+    rule: WC-WET
+    core: brick_masonry
+    faces: [{finish: plaster_internal}, {finish: plaster_internal}]
+    wet_face: true
+  parapet:
+    rule: WC-PAR
+    core: brick_masonry
+    faces: [{finish: plaster_external}, {finish: plaster_external}]
+    wet_face: false
+    coping_depth_m: 0.075
+    coping_mix: M20
+slab_assemblies:
+  source: StrataIQ assembly table; IS 456 typical reinforcement intensity (recalled)
+  grade_slab:
+    rule: SC-GRD
+    mix: M20
+    steel_kg_m3: 60.0
+    bed_thickness_m: 0.1
+    hardcore_thickness_m: 0.15
+  suspended_rcc_slab:
+    rule: SC-SUS
+    mix: M25
+    steel_kg_m3: 100.0
+    support: continuous
+  wet_sunken_slab:
+    rule: SC-WET
+    mix: M25
+    steel_kg_m3: 110.0
+    support: continuous
+    sunk_depth_m: 0.3
+  balcony_cantilever_slab:
+    rule: SC-BAL
+    mix: M25
+    steel_kg_m3: 130.0
+    support: cantilever
+roof_assemblies:
+  source: StrataIQ assembly table; CPWD terracing practice (recalled)
+  flat_rcc_terrace:
+    rule: RC-FLAT
+    mix: M25
+    steel_kg_m3: 100.0
+    support: continuous
+    screed_min_thickness_m: 0.05
+    screed_slope: 0.01
+    quadrature_steps: 32
+    upstand_height_m: 0.3
+  pitched_sloped_roof:
+    rule: RC-PITCH
+    mix: M25
+    steel_kg_m3: 90.0
+    support: continuous
+    covering_overlap_factor: 1.1

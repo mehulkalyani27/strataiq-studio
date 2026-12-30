@@ -11,6 +11,8 @@ FLAT_D = 7.6
 CORE_W = 3.0
 GLAZING_OFFSET = 0.04
 EPS = 1e-6
+ISO_13567_LAYERS = ("A-251025E-", "A-253025E-", "A-253097E-", "A-------T-")
+ISO_13567_SFB_LAYERS = ("A-21----E-", "A-32----E-", "A-31----E-", "A-------T-")
 ROOMS_2BHK: tuple[tuple[str, float, float, float, float], ...] = (
     ("LIVING", 0.0, 0.0, 5.2, 4.0),
     ("KITCHEN", 5.2, 0.0, 8.2, 2.8),
@@ -156,15 +158,25 @@ def build_sample_floor_dxf(  # noqa: PLR0913
     rotation_deg: float = 0.0,
     scrambled_layers: bool = False,
     use_blocks: bool = False,
+    iso13567_layers: bool = False,
+    sfb_layers: bool = False,
 ) -> Path:
     """A floor drawn like a real plan: walls as double lines with gaps, door swings (arc + leaf), glazing strips.
 
     variant: "2bhk" = one flat, "typical" = four flats around a lift core, "penthouse" = two flats and a core.
-    `scrambled_layers` renames every layer to something meaningless; `use_blocks` nests the flat inside a block.
+    `scrambled_layers` renames every layer to something meaningless; `use_blocks` nests the flat inside a block;
+    `iso13567_layers` names the layers by ISO 13567 with Uniclass element codes (`sfb_layers`: CI/SfB codes); the
+    default is the US National CAD Standard.
     """
     scale = {"m": 1.0, "mm": 1000.0, "cm": 100.0}[drawing_units]
     layer_wall, layer_door, layer_window, layer_text = (
-        ("L1", "L2", "L3", "L4") if scrambled_layers else ("A-WALL", "A-DOOR", "A-GLAZ", "A-ANNO-TEXT")
+        ("L1", "L2", "L3", "L4")
+        if scrambled_layers
+        else ISO_13567_SFB_LAYERS
+        if sfb_layers
+        else ISO_13567_LAYERS
+        if iso13567_layers
+        else ("A-WALL", "A-DOOR", "A-GLAZ", "A-ANNO-TEXT")
     )
     document = ezdxf.new("R2010")
     document.header["$INSUNITS"] = {"m": 6, "mm": 4, "cm": 5}[drawing_units] if insunits else 0

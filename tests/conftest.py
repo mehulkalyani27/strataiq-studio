@@ -1,7 +1,9 @@
 import json
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
+import ifcopenshell.api.owner.settings as ifc_owner_settings
 import pytest
 
 os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
@@ -27,6 +29,12 @@ FLOORPLAN_DICT = {
         }
     ],
 }
+
+
+@pytest.fixture(autouse=True)
+def reset_ifc_owner_settings() -> Iterator[None]:
+    yield
+    ifc_owner_settings.factory_reset()  # type: ignore[no-untyped-call]
 
 
 @pytest.fixture

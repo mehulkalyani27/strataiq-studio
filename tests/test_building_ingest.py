@@ -163,8 +163,8 @@ def test_incomplete_drawings_are_rejected_with_the_exact_missing_pieces(tmp_path
     settings = settings_for(tmp_path)
     document = ezdxf.new("R2010")
     document.header["$INSUNITS"] = 6
-    document.modelspace().add_line((0, 0), (8, 0))
-    document.modelspace().add_line((0, 0.2), (8, 0.2))
+    document.modelspace().add_line((0, 0), (8, 0), dxfattribs={"layer": "A-WALL"})
+    document.modelspace().add_line((0, 0.2), (8, 0.2), dxfattribs={"layer": "A-WALL"})
     document.saveas(str(uploads(settings) / "bare.dxf"))
     with pytest.raises(PreflightFailedError) as raised:
         ingest(settings, job("t-bare", "bare.dxf"))

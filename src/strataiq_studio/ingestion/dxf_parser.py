@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -16,6 +17,11 @@ from strataiq_studio.models import FloorPlan, Level, Opening, OpeningKind, Room,
 
 DOOR_RADIUS_M = (0.5, 1.5)
 UNIT_NAME_KEYS = ("flat", "apt", "unit", "penthouse", "suite")
+BUILDING_ROLES = frozenset({"wall", "door", "window", "opening"})
+LABEL_ROLES = frozenset({"annotation", "area"})
+LAYER_ROLE_NOTE = (
+    "geometry was read by layer role: walls from wall layers, door swings from door layers, glazing from window layers"
+)
 FALLBACK_THICKNESS_NOTE = "no double-line walls were found; single lines were taken as walls of an assumed thickness"
 DRAWING_STOREY_NAME = "Level 1"
 DERIVED_HIERARCHY_NOTE = (
@@ -89,8 +95,37 @@ def _warnings(prims: cad.Primitives) -> list[str]:
     return [f"{prims.skipped_hidden} entities on hidden or frozen layers were ignored"]
 
 
-def parse_dxf(path: Path, *, ceiling_height_m: float = DEFAULT_CEILING_HEIGHT_M) -> ParsedDrawing:
-    """Read a 2D DXF into a metres FloorPlan (not yet rebased) using geometry only; layer names are never consulted."""
+class _Inputs:
+    """Which primitives feed which stage: everything for all stages without roles, or each layer role's own."""
+
+    def __init__(self, prims: cad.Primitives, layer_role: Callable[[str], str | None] | None) -> None:
+        self.by_role = layer_role is not None
+        self.glazing = cad.Primitives()
+        if layer_role is None:
+            self.walls = self.doors = self.labels = self.building = prims
+            return
+
+        def only(roles: frozenset[str]) -> cad.Primitives:
+            return cad.restrict(prims, lambda layer: layer_role(layer) in roles)
+
+        self.walls = only(frozenset({"wall"}))
+        self.doors = only(frozenset({"door", "opening"}))
+        self.glazing = only(frozenset({"window", "opening"}))
+        self.labels = only(LABEL_ROLES)
+        self.building = only(BUILDING_ROLES)
+
+
+def parse_dxf(
+    path: Path,
+    *,
+    ceiling_height_m: float = DEFAULT_CEILING_HEIGHT_M,
+    layer_role: Callable[[str], str | None] | None = None,
+) -> ParsedDrawing:
+    """Read a 2D DXF into a metres FloorPlan (not yet rebased).
+
+    Without `layer_role` the geometry alone decides what is a wall, door or window; with it (a drawing that passed the
+    layer conformance gate) each layer's role decides which geometry feeds which stage.
+    """
     if path.suffix.lower() != ".dxf":
         raise DrawingParseError(f"parse_dxf reads .dxf only (got {path.name}); convert .dwg with convert_dwg_to_dxf")
     try:
@@ -98,18 +133,22 @@ def parse_dxf(path: Path, *, ceiling_height_m: float = DEFAULT_CEILING_HEIGHT_M)
     except (OSError, ezdxf.DXFError) as error:
         raise DrawingParseError(f"could not read the DXF: {error}") from error
     prims = cad.extract_primitives(document)
-    if not prims.segments:
+    inputs = _Inputs(prims, layer_role)
+    if not inputs.walls.segments:
         raise DrawingParseError("the drawing contains no line, polyline, arc or hatch geometry in model space")
     header_units = int(document.header.get("$INSUNITS", 0))
-    scale, notes = detect_scale(header_units, prims)
+    scale, notes = detect_scale(header_units, inputs.building)
+    if inputs.by_role:
+        notes.append(LAYER_ROLE_NOTE)
     factor = scale.factor_to_m
-    segments = _scaled_segments(prims, factor)
+    segments = _scaled_segments(inputs.walls, factor)
     labels = [
         cad.Label((label.position[0] * factor, label.position[1] * factor), label.text, label.layer)
-        for label in prims.labels
+        for label in inputs.labels.labels
     ]
     kept, leftovers, rejected = _extract_walls(segments, notes)
-    kept, openings, bridges = layout.find_openings(kept, _scaled_swings(prims, factor), leftovers, rejected)
+    leftovers = [*leftovers, *_scaled_segments(inputs.glazing, factor)]
+    kept, openings, bridges = layout.find_openings(kept, _scaled_swings(inputs.doors, factor), leftovers, rejected)
     all_pieces = kept + bridges
     built = [p for p in all_pieces if p.source != layout.PASSAGE_SOURCE]
     room_shapes = layout.find_rooms(all_pieces)
@@ -161,7 +200,7 @@ def parse_dxf(path: Path, *, ceiling_height_m: float = DEFAULT_CEILING_HEIGHT_M)
         plan=plan,
         unit_polygons=units,
         scale=scale,
-        extent_m=structure_extent(prims) * factor,
+        extent_m=structure_extent(inputs.building) * factor,
         source_format="DXF",
         spatial=drawing_hierarchy(path.stem),
         length_unit=UNIT_NAMES.get(factor, f"{factor:g} m per drawing unit"),

@@ -13,6 +13,7 @@ SAFE_ROOM_LIGHT_KELVIN: Final[tuple[int, int]] = (1800, 12000)
 SAFE_EXPOSURE: Final[tuple[float, float]] = (0.1, 4.0)
 CAMERA_EYE_HEIGHT_M: Final[tuple[float, float]] = (1.2, 1.9)
 LINEAGE_FILENAME: Final[str] = "lineage.json"
+QTO_FILENAME: Final[str] = "qto.json"
 LINEAGE_VERSION: Final[str] = "1.0"
 CODE_SCRIPTS_DIRNAME: Final[str] = "code_mode_scripts"
 MAX_SCRIPT_CHARS: Final[int] = 8000

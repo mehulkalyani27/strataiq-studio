@@ -16,6 +16,8 @@ from strataiq_studio.ingestion.spec_models import (
     SpecElementCount,
     SpecFrame,
     SpecLayer,
+    SpecMaterialLayer,
+    SpecMaterialSet,
     SpecOpening,
     SpecPropertySet,
     SpecQuantity,
@@ -31,6 +33,7 @@ from strataiq_studio.ingestion.spec_models import (
     SpecWall,
 )
 from strataiq_studio.models import OpeningKind
+from strataiq_studio.qto.render import render_qto_markdown
 
 HOST_WALL_TOLERANCE_M = 0.15
 ADJACENT_ROOM_REACH_M = 0.35
@@ -172,6 +175,7 @@ def _slabs(rebased: RebasedDrawing) -> list[SpecSlab]:
             area_sqm=_r(Polygon(s.polygon).area),
             thickness_m=_r(s.thickness_m),
             top_m=_r(s.top_m),
+            slope_deg=_r(s.slope_deg),
         )
         for index, s in enumerate(rebased.slabs, start=1)
     ]
@@ -285,6 +289,14 @@ def build_drawing_spec(  # noqa: PLR0913
         )
         for p in parsed.property_sets
     ]
+    material_sets = [
+        SpecMaterialSet(
+            global_id=global_id,
+            element_id=ids.get(global_id),
+            layers=[SpecMaterialLayer(name=layer.name, thickness_m=layer.thickness_m) for layer in layers],
+        )
+        for global_id, layers in sorted(parsed.material_layers.items())
+    ]
     annotations = [
         SpecAnnotation(text=text, position=_pt((position[0] - datum[0], position[1] - datum[1])), layer=layer)
         for position, text, layer in parsed.annotations
@@ -360,6 +372,7 @@ def build_drawing_spec(  # noqa: PLR0913
         annotations=annotations,
         quantities=quantities,
         property_sets=property_sets,
+        material_sets=material_sets,
         topology=_topology(openings, rooms, walls),
         totals=SpecTotals(
             storey_count=len(storeys),
@@ -749,5 +762,6 @@ def render_markdown(spec: DrawingSpec, floorplan_sha256: str) -> str:
         *_element_sections(spec),
         *_space_sections(spec),
         *_data_sections(spec, floorplan_sha256),
+        *(render_qto_markdown(spec.qto) if spec.qto else []),
     ]
     return "\n".join(parts)

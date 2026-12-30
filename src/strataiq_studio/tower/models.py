@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from strataiq_studio.geometry.lighting import LightingSpec
 from strataiq_studio.models import Bounds, Opening, Room, Spawn, Wall, WallCollider
+from strataiq_studio.qto.models import QtoSummary
 
 BUILDING_INGEST_JOB_TYPE = "BUILDING_INGEST"
 
@@ -84,6 +85,7 @@ class TemplateManifest(BaseModel):
     bake: BakeState
     lighting: LightingSpec
     assets: dict[str, str | None]
+    qto: QtoSummary | None = None
 
 
 class BuildingIngestJob(BaseModel):

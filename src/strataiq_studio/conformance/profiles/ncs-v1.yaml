@@ -1,0 +1,20 @@
+id: ncs-v1
+title: StrataIQ DXF layer profile v1 (US National CAD Standard layer format)
+example: A-WALL
+layer_pattern: '^[A-Z]{1,2}-(?P<key>[A-Z0-9]{4})(-[A-Z0-9]{4}){0,2}(-[A-Z0-9])?$'
+exempt_layers:
+  - DEFPOINTS
+roles:
+  WALL: wall
+  DOOR: door
+  GLAZ: window
+  COLS: column
+  ANNO: annotation
+  AREA: area
+presentation_roles: {}
+required_roles:
+  - wall
+allowed_entities:
+  wall: [LINE, LWPOLYLINE, POLYLINE, ARC, HATCH, SOLID, TRACE]
+  door: [LINE, LWPOLYLINE, POLYLINE, ARC, HATCH, SOLID, TRACE]
+  window: [LINE, LWPOLYLINE, POLYLINE, ARC, HATCH, SOLID, TRACE]

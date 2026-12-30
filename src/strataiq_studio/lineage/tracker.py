@@ -56,6 +56,13 @@ class LineageGraphBuilder:
             "policy_snapshot_sha256": policy_snapshot_sha256,
         }
 
+    def set_quantity_takeoff(self, rule_table_id: str, version: str, sha256: str) -> None:
+        self._inputs |= {
+            "qto_rule_table_id": rule_table_id,
+            "qto_rule_table_version": version,
+            "qto_rule_table_sha256": sha256,
+        }
+
     def set_memory(self, recalled_episode_ids: list[str], applied_procedural_rule_ids: list[str]) -> None:
         self._recalled_episode_ids = sorted(recalled_episode_ids)
         self._applied_rule_ids = sorted(applied_procedural_rule_ids)

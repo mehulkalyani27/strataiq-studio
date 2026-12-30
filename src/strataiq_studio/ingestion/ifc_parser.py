@@ -17,6 +17,7 @@ from shapely.ops import unary_union
 from strataiq_studio.errors import DrawingParseError
 from strataiq_studio.ingestion.parsed import (
     ElementInfo,
+    MaterialLayerInfo,
     ParsedDrawing,
     PropertySetInfo,
     PropertyValue,
@@ -44,6 +45,7 @@ QUANTITY_UNITS: dict[str, tuple[str | None, str]] = {
 MIN_AREA_SQM = 0.05
 MIN_TRIANGLE_AREA_SQM = 1e-9
 MIN_THICKNESS_M = 0.01
+MIN_UPWARD_NZ = 0.01
 UNIT_MERGE_GAP_M = 0.35
 DECIMALS = 4
 
@@ -327,10 +329,49 @@ def _spaces(ctx: _Context, levels: dict[int, _Level]) -> None:
         level.rooms.append((footprint, meta))
 
 
+def _slope_deg(shape: _Shape) -> float:
+    """Area-weighted tilt of the upward-facing triangles: acos(sum(A_i * n_z) / sum(A_i))."""
+    tri = shape.triangles
+    normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    areas = np.linalg.norm(normals, axis=1) / 2
+    nz = np.divide(normals[:, 2], 2 * areas, out=np.zeros_like(areas), where=areas > MIN_TRIANGLE_AREA_SQM)
+    upward = (nz > MIN_UPWARD_NZ) & (areas > MIN_TRIANGLE_AREA_SQM)
+    if not upward.any():
+        return 0.0
+    mean_cos = float((areas[upward] * nz[upward]).sum() / areas[upward].sum())
+    return math.degrees(math.acos(min(1.0, max(-1.0, mean_cos))))
+
+
+def _material_layers(ctx: _Context, element: Any) -> list[MaterialLayerInfo]:  # noqa: ANN401
+    material = ifc_element.get_material(element)
+    if material is not None and material.is_a("IfcMaterialLayerSetUsage"):
+        material = material.ForLayerSet
+    if material is None or not material.is_a("IfcMaterialLayerSet"):
+        return []
+    return [
+        MaterialLayerInfo(
+            str(layer.Material.Name if layer.Material is not None else layer.Name or ""),
+            _r(float(layer.LayerThickness) * ctx.length_scale),
+        )
+        for layer in material.MaterialLayers
+    ]
+
+
+def _material_sets(ctx: _Context, model: Any) -> dict[str, list[MaterialLayerInfo]]:  # noqa: ANN401
+    sets: dict[str, list[MaterialLayerInfo]] = {}
+    for ifc_class in ("IfcWall", "IfcSlab"):
+        for element in sorted(model.by_type(ifc_class), key=lambda e: e.GlobalId):
+            layers = _material_layers(ctx, element)
+            if layers:
+                sets[element.GlobalId] = layers
+    return sets
+
+
 def _slabs(ctx: _Context, levels: dict[int, _Level]) -> list[SlabInfo]:
     slabs: list[SlabInfo] = []
     for element, level, shape in _collect(ctx, levels, "IfcSlab"):
         low, high = shape.z_range
+        slope = _r(_slope_deg(shape))
         for polygon in _footprints(shape):
             slabs.append(
                 SlabInfo(
@@ -341,6 +382,7 @@ def _slabs(ctx: _Context, levels: dict[int, _Level]) -> list[SlabInfo]:
                     global_id=element.GlobalId,
                     name=str(element.Name or ""),
                     predefined_type=str(element.PredefinedType or "NOTDEFINED"),
+                    slope_deg=slope,
                 )
             )
     return slabs
@@ -558,6 +600,7 @@ def parse_ifc(path: Path) -> ParsedDrawing:  # noqa: C901, PLR0914
         elements=elements,
         quantities=[q for element in scheduled for q in _quantities(ctx, element)],
         property_sets=[p for element in scheduled for p in _property_sets(element)],
+        material_layers=_material_sets(ctx, model),
         coordinate_reference=_crs(model),
         true_north_deg=_true_north(model),
         originating_application=str(model.header.file_name.originating_system or "") or None,

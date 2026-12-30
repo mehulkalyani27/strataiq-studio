@@ -1,0 +1,24 @@
+id: iso13567-v1
+title: StrataIQ DXF layer profile v1 (ISO 13567-2 layer name structure, Uniclass 2015 element codes)
+example: A-251025E-
+# Fixed-width fields per ISO 13567-2:1998 clause 6 and 7: Agent (2), Element (6), Presentation (2), then optional
+# Status (1 of - _ N E R O F T), Sector (4), Phase (1), Projection (1), Scale (1), Work package (2), user defined.
+# The widths come from the 1998 edition; the 2017 edition's text was not available to check them.
+layer_pattern: '^(?P<agent>[A-Z0-9][A-Z0-9_-])(?P<key>(?!_{6})[A-Z0-9_-]{6})(?P<presentation>[-MEATHDJKGYZUROPBFVWN1LSQ][A-Z0-9_-])([-_NEROFT][A-Z0-9_-]*)?$'
+exempt_layers:
+  - DEFPOINTS
+# The element field takes codes from a classification table; this is the StrataIQ element list, taken from Uniclass 2015
+# Elements/functions: EF_25_10 walls, EF_25_30_25 doors, EF_25_30_97 windows (underscores dropped, six characters).
+roles:
+  "2510": wall
+  "253025": door
+  "253097": window
+presentation_roles:
+  A: annotation
+  T: annotation
+required_roles:
+  - wall
+allowed_entities:
+  wall: [LINE, LWPOLYLINE, POLYLINE, ARC, HATCH, SOLID, TRACE]
+  door: [LINE, LWPOLYLINE, POLYLINE, ARC, HATCH, SOLID, TRACE]
+  window: [LINE, LWPOLYLINE, POLYLINE, ARC, HATCH, SOLID, TRACE]

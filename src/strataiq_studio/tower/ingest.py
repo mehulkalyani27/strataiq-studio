@@ -4,7 +4,13 @@ from typing import Any
 from strataiq_studio.agents.models import DesignJobContext
 from strataiq_studio.agents.orchestrator import DesignOrchestrator
 from strataiq_studio.config import Settings
-from strataiq_studio.constants import DRAWING_SPEC_FILENAME, FLOORPLAN_FILENAME, HITL_PATCH_FILENAME, LINEAGE_FILENAME
+from strataiq_studio.constants import (
+    DRAWING_SPEC_FILENAME,
+    FLOORPLAN_FILENAME,
+    HITL_PATCH_FILENAME,
+    LINEAGE_FILENAME,
+    QTO_FILENAME,
+)
 from strataiq_studio.errors import PipelineExecutionError
 from strataiq_studio.geometry.scene_plan import SCENE_PLAN_FILENAME
 from strataiq_studio.ingestion.datum import split_walls_at_doors
@@ -33,7 +39,14 @@ from strataiq_studio.tower.showcase import ShowcaseResult, build_showcase
 MANIFEST_FILENAME = "template_manifest.json"
 DESIGN_BRIEF = "Warm, modern, family-friendly residence"
 PROVENANCE_FIELDS = frozenset({"persona_id", "lineage_step_id"})
-BUNDLE_FILES = (FLOORPLAN_FILENAME, HITL_PATCH_FILENAME, LINEAGE_FILENAME, SCENE_PLAN_FILENAME, DRAWING_SPEC_FILENAME)
+BUNDLE_FILES = (
+    FLOORPLAN_FILENAME,
+    HITL_PATCH_FILENAME,
+    LINEAGE_FILENAME,
+    SCENE_PLAN_FILENAME,
+    DRAWING_SPEC_FILENAME,
+    QTO_FILENAME,
+)
 
 
 def _strip_provenance(value: Any) -> Any:  # noqa: ANN401
@@ -168,6 +181,7 @@ async def run_building_ingest(
         bake=BakeState(status=showcase.bake_status, input_sha256=bake_input),
         lighting=showcase.lighting,
         assets=showcase.assets,
+        qto=spec.qto.summary() if spec.qto else None,
     )
     version = template_version(job.template_id)
     store.write_bundle_file(

@@ -63,7 +63,15 @@ def _load_drawing(job_dir: Path, raw_floorplan: dict[str, Any]) -> DrawingSpec |
     return DrawingSpec.model_validate(raw) if isinstance(raw, dict) else None
 
 
-LOW_VALUE_SECTIONS = ("Layers", "Annotations", "Machine-readable", "Property sets", "Quantities", "Slab boundaries")
+LOW_VALUE_SECTIONS = (
+    "Layers",
+    "Annotations",
+    "Machine-readable",
+    "Property sets",
+    "Quantities",
+    "Slab boundaries",
+    "Deterministic Material",
+)
 
 
 def _prioritised(markdown: str) -> str:
@@ -380,6 +388,9 @@ class DesignOrchestrator:
         lineage = LineageGraphBuilder(ctx.job_id, ctx.tenant_id, ctx.project_id)
         lineage.set_memory(recall.episode_ids, recall.rule_ids)
         lineage.set_inputs(ctx.source_drawing_sha256, sha256_json(raw_floorplan), sha256_json(ctx.policy_snapshot))
+        if drawing is not None and drawing.qto is not None:
+            table = drawing.qto.rule_table
+            lineage.set_quantity_takeoff(table.id, table.version, table.sha256)
         for step in state.steps:
             lineage.add_step(step)
         design_patch = sdk.patch

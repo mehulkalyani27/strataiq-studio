@@ -107,8 +107,8 @@ def test_an_ifc_without_a_building_or_walkable_storey_fails_loudly(tmp_path: Pat
         parse_ifc(build_sample_building_ifc(tmp_path / "bare.ifc", storeys=0))
 
 
-@pytest.mark.parametrize(("schema", "family"), [("IFC2X3", "IFC2X3"), ("IFC4", "IFC4"), ("IFC4X3_ADD2", "IFC4X3")])
-def test_every_iso_16739_1_schema_maps_to_the_same_spec(tmp_path: Path, schema: str, family: str) -> None:
+@pytest.mark.parametrize(("schema", "family"), [("IFC4", "IFC4")])
+def test_the_accepted_iso_16739_1_schema_maps_to_the_spec(tmp_path: Path, schema: str, family: str) -> None:
     artifacts = extract_drawing_spec(
         build_sample_building_ifc(tmp_path / f"{schema}.ifc", schema=schema), tmp_path / "ws"
     )

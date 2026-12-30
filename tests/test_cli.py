@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import ezdxf
@@ -65,7 +66,24 @@ def test_failures_are_reported_loudly_with_exit_code_one(
     assert "Source file not found" in capsys.readouterr().err
     bare = tmp_path / "bare.dxf"
     document = ezdxf.new("R2010")
-    document.modelspace().add_line((0, 0), (5, 0))
+    document.header["$INSUNITS"] = 6
+    document.modelspace().add_line((0, 0), (5, 0), dxfattribs={"layer": "A-WALL"})
     document.saveas(str(bare))
     assert cli.main(["build-showcase", str(bare), "--local-tracking"]) == 1
     assert "enclosed rooms" in capsys.readouterr().err
+
+
+def test_check_conformance_reports_json_and_exit_codes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    good = build_sample_floor_dxf(tmp_path / "good.dxf")
+    assert cli.main(["check-conformance", str(good)]) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {"profile": "ncs-v1", "violations": []}
+    bad = build_sample_floor_dxf(tmp_path / "bad.dxf", scrambled_layers=True)
+    assert cli.main(["check-conformance", str(bad)]) == cli.EXIT_NONCONFORMING
+    report = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert report["profile"].startswith("ncs-v1 (closest of") and {v["rule"] for v in report["violations"]} >= {
+        "DXF-LAYER-NAME"
+    }
+    missing = tmp_path / "x.obj"
+    missing.write_text("o")
+    assert cli.main(["check-conformance", str(missing)]) == 1
+    assert "not an approved source format" in capsys.readouterr().err

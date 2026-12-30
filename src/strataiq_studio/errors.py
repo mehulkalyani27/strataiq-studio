@@ -1,3 +1,7 @@
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+
 class PipelineError(Exception):
     code = "PIPELINE_ERROR"
 
@@ -46,6 +50,53 @@ class SourceValidationError(PipelineExecutionError):
 
     def __init__(self, message: str) -> None:
         super().__init__("source-validation", message)
+
+
+@dataclass(frozen=True)
+class Violation:
+    rule: str
+    message: str
+    location: str = ""
+
+    def render(self) -> str:
+        suffix = f" ({self.location})" if self.location else ""
+        return f"[{self.rule}] {self.message}{suffix}"
+
+
+class ConformanceError(PipelineError):
+    """A well-formed source that does not meet the StrataIQ conformance profile for its format."""
+
+    code = "CONFORMANCE_FAILED"
+    MAX_LISTED = 20
+
+    def __init__(self, profile: str, violations: Sequence[Violation]) -> None:
+        listed = [violation.render() for violation in violations[: self.MAX_LISTED]]
+        hidden = len(violations) - len(listed)
+        if hidden > 0:
+            listed.append(f"... and {hidden} more")
+        super().__init__(
+            f"does not meet the StrataIQ conformance profile '{profile}' ({len(violations)} violation(s)):\n"
+            + "\n".join(f"- {line}" for line in listed)
+        )
+        self.profile = profile
+        self.violations = list(violations)
+
+
+class QuantityTakeoffError(PipelineError):
+    """A geometric or unit invariant failed while taking off quantities; names every offending element."""
+
+    code = "QUANTITY_TAKEOFF_FAILED"
+    MAX_LISTED = 20
+
+    def __init__(self, failures: Sequence[Violation]) -> None:
+        listed = [failure.render() for failure in failures[: self.MAX_LISTED]]
+        hidden = len(failures) - len(listed)
+        if hidden > 0:
+            listed.append(f"... and {hidden} more")
+        super().__init__(
+            f"quantity take-off refused ({len(failures)} failure(s)):\n" + "\n".join(f"- {line}" for line in listed)
+        )
+        self.failures = list(failures)
 
 
 class SandboxViolationError(PipelineError):

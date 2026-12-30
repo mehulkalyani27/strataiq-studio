@@ -2,8 +2,10 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from strataiq_studio.qto.models import QtoSchedule
+
 Point2 = tuple[float, float]
-SPEC_SCHEMA_VERSION = "2"
+SPEC_SCHEMA_VERSION = "3"
 
 
 class SpecSource(BaseModel):
@@ -132,6 +134,20 @@ class SpecSlab(BaseModel):
     area_sqm: float
     thickness_m: float
     top_m: float
+    slope_deg: float = 0.0
+
+
+class SpecMaterialLayer(BaseModel):
+    name: str
+    thickness_m: float
+
+
+class SpecMaterialSet(BaseModel):
+    """IfcMaterialLayerSet of a wall or slab, outermost layer first."""
+
+    global_id: str
+    element_id: str | None
+    layers: list[SpecMaterialLayer]
 
 
 class SpecElement(BaseModel):
@@ -240,8 +256,10 @@ class DrawingSpec(BaseModel):
     annotations: list[SpecAnnotation]
     quantities: list[SpecQuantity]
     property_sets: list[SpecPropertySet]
+    material_sets: list[SpecMaterialSet] = Field(default_factory=list)
     topology: list[SpecAdjacency]
     totals: SpecTotals
+    qto: QtoSchedule | None = None
     warnings: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 

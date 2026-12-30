@@ -103,6 +103,17 @@
           ],
           "title": "Manifest Path"
         },
+        "qto": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QtoSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "status": {
           "title": "Status",
           "type": "string"
@@ -178,6 +189,122 @@
         "pick_shell_id"
       ],
       "title": "ManifestUnit",
+      "type": "object"
+    },
+    "QtoSummary": {
+      "description": "What the bundle manifest carries; the full schedule lives in qto.json.",
+      "properties": {
+        "assumption_count": {
+          "title": "Assumption Count",
+          "type": "integer"
+        },
+        "class_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Class Counts",
+          "type": "object"
+        },
+        "item_count": {
+          "title": "Item Count",
+          "type": "integer"
+        },
+        "roof_count": {
+          "title": "Roof Count",
+          "type": "integer"
+        },
+        "rule_table": {
+          "$ref": "#/$defs/RuleTableRef"
+        },
+        "slab_count": {
+          "title": "Slab Count",
+          "type": "integer"
+        },
+        "totals": {
+          "$ref": "#/$defs/QtoTotals"
+        },
+        "wall_count": {
+          "title": "Wall Count",
+          "type": "integer"
+        },
+        "warning_count": {
+          "title": "Warning Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rule_table",
+        "wall_count",
+        "slab_count",
+        "roof_count",
+        "item_count",
+        "class_counts",
+        "totals",
+        "assumption_count",
+        "warning_count"
+      ],
+      "title": "QtoSummary",
+      "type": "object"
+    },
+    "QtoTotals": {
+      "properties": {
+        "roof_true_area_sqm": {
+          "title": "Roof True Area Sqm",
+          "type": "number"
+        },
+        "roof_volume_m3": {
+          "title": "Roof Volume M3",
+          "type": "number"
+        },
+        "slab_net_area_sqm": {
+          "title": "Slab Net Area Sqm",
+          "type": "number"
+        },
+        "slab_volume_m3": {
+          "title": "Slab Volume M3",
+          "type": "number"
+        },
+        "wall_net_area_sqm": {
+          "title": "Wall Net Area Sqm",
+          "type": "number"
+        },
+        "wall_volume_m3": {
+          "title": "Wall Volume M3",
+          "type": "number"
+        }
+      },
+      "required": [
+        "wall_net_area_sqm",
+        "wall_volume_m3",
+        "slab_net_area_sqm",
+        "slab_volume_m3",
+        "roof_true_area_sqm",
+        "roof_volume_m3"
+      ],
+      "title": "QtoTotals",
+      "type": "object"
+    },
+    "RuleTableRef": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "sha256": {
+          "title": "Sha256",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "sha256"
+      ],
+      "title": "RuleTableRef",
       "type": "object"
     }
   },
